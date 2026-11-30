@@ -203,3 +203,17 @@ def test_api_worker_error_and_shutdown(tmp_path):
         assert entered.wait(2)
         assert client.get("/api/v1/runs/"+ident+"/report").status_code==409
     assert Store(db).read(ident)[0]["status"]=="cancelled"
+
+def test_resume_rejects_unverified_checkpoint(tmp_path,monkeypatch):
+    root=tmp_path/"jobs"
+    db=tmp_path/"db"
+    ident="c"*32
+    store=Store(db)
+    store.create(ident,competition_config(),"competition")
+    store.update(ident,status="failed")
+    out=root/ident/"output"
+    out.mkdir(parents=True)
+    (out/"manifest.json").write_text("{}")
+    monkeypatch.setattr(api.artifacts,"report",lambda p:{"verified":0,"accepted":1})
+    with TestClient(api.create_app(db,artifact_root=root),base_url="http://localhost:8000") as client:
+        assert client.post("/api/v1/runs/"+ident+"/resume",json={}).status_code==409
