@@ -1,13 +1,14 @@
 {
   "name": "codeforge-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
-    "preview": "vite preview"
+    "test": "vitest run src",
+    "preview": "vite preview",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "react": "19.1.0",
@@ -19,6 +20,7 @@
     "@types/react-dom": "19.1.0",
     "typescript": "5.8.3",
     "vite": "6.3.5",
-    "vitest": "3.1.4"
+    "vitest": "3.1.4",
+    "@playwright/test": "1.52.0"
   }
 }
