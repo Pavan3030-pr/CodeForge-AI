@@ -22,8 +22,8 @@ def check():
     if callback:
         callback()
 
-def terminate(process):
-    if process.poll() is not None:
+def terminate(process,*,include_descendants=False):
+    if process.poll() is not None and not include_descendants:
         return
     try:
         os.killpg(process.pid,signal.SIGTERM)
@@ -32,11 +32,16 @@ def terminate(process):
     try:
         process.wait(timeout=2)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid,signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
+        pass
+    else:
+        if not include_descendants:
+            return
+    # A reaped leader does not imply that its original process group is empty.
+    try:
+        os.killpg(process.pid,signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
 
 MAX_OUTPUT_BYTES=16*1024*1024
 
@@ -90,7 +95,7 @@ def execute(args,*,cwd,env,timeout,log=None):
         check()
         return result
     except BaseException:
-        terminate(process)
+        terminate(process,include_descendants=True)
         write_log("\nHost subprocess stopped before completion. Inspect retained trial logs.\n")
         raise
     finally:

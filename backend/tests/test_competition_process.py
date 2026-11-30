@@ -74,3 +74,27 @@ def test_stderr_and_invalid_utf8_are_retained(tmp_path):
     result=process.execute([sys.executable,"-c","import os; os.write(1,bytes([255])); os.write(2,b'warning')"],
         cwd=tmp_path,env=os.environ,timeout=5)
     assert result.stdout=="\ufffd" and result.stderr=="warning"
+
+def test_cancelled_parent_does_not_leave_descendant_running(tmp_path):
+    from codeforge.competition import process
+    pid_file=tmp_path/"child.pid"
+    marker=tmp_path/"child-finished"
+    child="import time; from pathlib import Path; time.sleep(1.6); Path("+repr(str(marker))+").write_text('orphan')"
+    parent="import subprocess,sys; from pathlib import Path; p=subprocess.Popen([sys.executable,'-c',"+repr(child)+"]); Path("+repr(str(pid_file))+").write_text(str(p.pid))"
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.execute([sys.executable,"-c",parent],cwd=tmp_path,env=os.environ,timeout=.75)
+    assert pid_file.is_file(), "Child must have started before timing out"
+    time.sleep(1.3)
+    assert not marker.exists(), "Descendant must not continue after timeout"
+
+def test_terminate_graceful_exit_without_descendants(monkeypatch):
+    from unittest.mock import Mock
+    from codeforge.competition import process
+    import signal
+    child=Mock(pid=12345)
+    child.poll.return_value=None
+    child.wait.return_value=0
+    signals=[]
+    monkeypatch.setattr(process.os,"killpg",lambda pid,sig:signals.append((pid,sig)))
+    process.terminate(child)
+    assert signals==[(12345,signal.SIGTERM)]
