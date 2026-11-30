@@ -1,15 +1,36 @@
 import {parseRunState,type RunState} from "../features/pipeline/runState";
 import {parseEvidence,type Evidence} from "../features/evidence/model";
+import {matchesCompetition,parseAudit,parsePassport,record,type Audit,type Passport} from "../features/pipeline/competition";
 import type {RunConfig} from "../features/pipeline/model";
 export type RunReceipt={runId:string};
+export type Health={status:"ok";mode:"competition"|"development";providerConfigured:boolean;adapter:string};
+async function response(path:string,init?:RequestInit,accept="application/json"){
+ const res=await fetch("/api/v1"+path,{...init,headers:{"Accept":accept,...(init?.body?{"Content-Type":"application/json"}:{})},signal:AbortSignal.timeout(15000)});
+ if(!res.ok){let detail="";if(res.headers.get("content-type")?.includes("application/json")){try{const data=await res.json();if(record(data)&&typeof data.detail==="string")detail=" "+data.detail.slice(0,300);}catch{/* Preserve HTTP status. */}}throw new Error("Backend returned HTTP "+res.status+"."+detail);}
+ return res;
+}
 async function request(path:string,init?:RequestInit):Promise<unknown>{
- const res=await fetch("/api/v1"+path,{...init,headers:{"Accept":"application/json",...(init?.body?{"Content-Type":"application/json"}:{})},signal:AbortSignal.timeout(15000)});
- if(!res.ok)throw new Error("Backend returned HTTP "+res.status+".");
+ const res=await response(path,init);
  if(!res.headers.get("content-type")?.includes("application/json"))throw new Error("No CodeForge API response. Connect the backend first.");
  return res.json();
 }
-export async function startRun(config:RunConfig):Promise<RunReceipt>{const data=await request("/runs",{method:"POST",body:JSON.stringify(config)});if(typeof data!=="object"||data===null||!("runId" in data)||typeof data.runId!=="string"||!data.runId.trim())throw new Error("Invalid run receipt.");return {runId:data.runId};}
-export async function getEvidence(runId:string):Promise<Evidence>{return parseEvidence(await request("/runs/"+encodeURIComponent(runId)+"/evidence"));}
-export async function checkHealth():Promise<void>{const data=await request("/health");if(typeof data!=="object"||data===null||!("status" in data)||data.status!=="ok")throw new Error("Backend health not confirmed.");}
-
-export async function getRunStatus(runId:string):Promise<RunState>{return parseRunState(await request("/runs/"+encodeURIComponent(runId)),runId);}
+const runPath=(id:string)=>"/runs/"+encodeURIComponent(id);
+const post={method:"POST",body:"{}"};
+function receipt(data:unknown):RunReceipt{if(!record(data)||typeof data.runId!=="string"||!data.runId.trim())throw new Error("Invalid run receipt.");return {runId:data.runId};}
+export async function startRun(config:RunConfig):Promise<RunReceipt>{return receipt(await request("/runs",{method:"POST",body:JSON.stringify(config)}));}
+export async function getEvidence(runId:string):Promise<Evidence>{const e=parseEvidence(await request(runPath(runId)+"/evidence"));if(e.runId!==runId)throw new Error("Evidence belongs to another run.");return e;}
+export async function checkHealth():Promise<Health>{const data=await request("/health");if(!record(data)||data.status!=="ok"||!(data.mode==="competition"||data.mode==="development")||typeof data.providerConfigured!=="boolean"||typeof data.adapter!=="string")throw new Error("Backend health not confirmed.");return data as Health;}
+export async function checkCompetition():Promise<void>{if(!matchesCompetition(await request("/competition/config")))throw new Error("Backend competition configuration does not match the pinned Click contract.");}
+export async function getRunStatus(runId:string):Promise<RunState>{return parseRunState(await request(runPath(runId)),runId);}
+export async function getRuns():Promise<RunState[]>{const v=await request("/runs");if(!record(v)||!Array.isArray(v.runs))throw new Error("Invalid run history.");return v.runs.map(x=>parseRunState(x,receipt(x).runId));}
+export async function cancelRun(id:string){return parseRunState(await request(runPath(id)+"/cancel",post),id);}
+export async function restartRun(id:string,kind:"retry"|"resume"){return receipt(await request(runPath(id)+"/"+kind,post));}
+export async function getAudit(id:string):Promise<Audit>{return parseAudit(await request(runPath(id)+"/report"));}
+export async function getPassport(id:string,task:string):Promise<Passport>{return parsePassport(await request(runPath(id)+"/tasks/"+encodeURIComponent(task)+"/passport"),task);}
+export async function downloadPackage(id:string,task?:string){
+ const res=await response(runPath(id)+"/packages"+(task?"/"+encodeURIComponent(task):""),undefined,"application/zip");
+ if(!res.headers.get("content-type")?.includes("application/zip"))throw new Error("Expected a verified Harbor ZIP.");
+ const blob=await res.blob();if(!blob.size||blob.size>32*1024*1024)throw new Error("Invalid package size.");
+ const prefix=new Uint8Array(await blob.slice(0,4).arrayBuffer());if(prefix[0]!==80||prefix[1]!==75||prefix[2]!==3||prefix[3]!==4)throw new Error("Invalid ZIP signature.");
+ const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=task?task+".zip":"codeforge-five-tasks.zip";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
