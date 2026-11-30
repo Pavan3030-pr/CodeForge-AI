@@ -1,0 +1,9 @@
+# Frontend integration contract (proposed)
+
+The web frontend uses same-origin JSON requests at /api/v1. No API keys are held in the browser. The server must authenticate callers as appropriate, validate all configuration independently, and enforce execution budgets.
+
+- GET /health -> {"status":"ok"}
+- POST /runs -> {"runId":"..."}. Request schema is RunConfig in frontend/src/features/pipeline/model.ts.
+- GET /runs/{runId}/evidence -> Evidence schema in frontend/src/features/evidence/model.ts. Return non-2xx while unavailable, with JSON error where possible.
+
+Evidence imports are structurally validated, not authenticated. A baseline_feature pass denotes successful detection of the missing feature, not a passing baseline feature test. The server must independently enforce all gates and protect hidden tests and reference patches from benchmark solvers. The browser export is not a substitute for the official challenge submission package. Configure same-origin proxy routing in deployment.
