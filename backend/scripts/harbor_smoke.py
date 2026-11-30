@@ -134,7 +134,7 @@ class EvidenceFixtureService:
              "difficulty":spec.difficulty,"requirements":spec.requirements,
              "candidate":"candidates/1-1","novelty_review":review,**evidence}
         (output/"manifest.json").write_text(json.dumps({"base_commit":COMMIT,
-            "repository":REPOSITORY,"model":"fixture-only","accepted":[rec],"attempts":[],
+            "repository":REPOSITORY,"model":"fixture-only","upstream_commit":review["upstream_commit"],"accepted":[rec],"attempts":[],
             "matrix_and_mutation_ready":False,"submission_ready":False}))
         stage("repository","passed","Fixture baseline")
         stage("validation","passed","Real Harbor fixture")
@@ -184,6 +184,17 @@ with TestClient(create_app(out/"api.sqlite",competition_factory=EvidenceFixtureS
     baseline_path.write_text(json.dumps(changed_baseline))
     assert client.get(base+"/packages/click-task-001").status_code==409
     baseline_path.write_text(saved_baseline)
+    from codeforge.competition.recovery import restore_verified
+    recovered=out/"recovery-checkpoint"
+    (recovered/"tasks").mkdir(parents=True)
+    for name in ("baseline.json","baseline-tests.log"):
+        shutil.copyfile(out/"baseline"/name,recovered/name)
+    baseline_record=json.loads((recovered/"baseline.json").read_text())
+    restored,provenance=restore_verified(api_root/rid/"output",recovered,baseline_record,
+                                         review["upstream_commit"],lambda:None)
+    assert len(restored)==1 and provenance["reusedTasks"]==["click-task-001"]
+    assert artifacts.verify_task(recovered,restored[0]).is_dir()
+    print("HARBOR_CHECKPOINT_FIXTURE_VALIDATED reused=1")
     modified=api_root/rid/"output/tasks/click-task-001/instruction.md"
     modified.write_text("Tampered package")
     assert client.get(base+"/packages/click-task-001").status_code==409

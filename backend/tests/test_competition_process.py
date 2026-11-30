@@ -34,3 +34,16 @@ def test_scope_cleanup_targets_only_exact_trial_project(tmp_path,monkeypatch):
     assert set(filters)=={"label=com.docker.compose.project=task__abc1234__env"}
     assert ["docker","rm","-f","abc123"] in calls
     assert all("unrelated" not in " ".join(a) for a in calls)
+
+def test_checkpoint_copy_does_not_follow_symlinks(tmp_path):
+    from codeforge.competition.recovery import copy_evidence
+    source=tmp_path/"source"
+    source.mkdir()
+    (source/"good.txt").write_text("verified")
+    secret=tmp_path/"secret"
+    secret.write_text("not evidence")
+    (source/"link").symlink_to(secret)
+    dest=tmp_path/"dest"
+    copy_evidence(source,dest,lambda:None)
+    assert (dest/"good.txt").read_text()=="verified"
+    assert not (dest/"link").exists()
