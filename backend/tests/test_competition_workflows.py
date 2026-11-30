@@ -274,3 +274,128 @@ def test_policy_experiment_pairing_and_errors(tmp_path,monkeypatch):
     report=json.loads((out/"policy-comparison.json").read_text())
     assert report["expected_attempts"]==6
     assert report["summary"]["bounded_repair"]["accepted"]==2
+
+def test_cli_module_entry(tmp_path,monkeypatch):
+    import runpy
+    monkeypatch.setattr(sys,"argv",["codeforge","--help"])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("codeforge.competition.__main__",run_name="__main__")
+    assert exc.value.code==0
+
+def test_run_live_uses_authorized_provider(tmp_path,monkeypatch):
+    provider=Generator()
+    monkeypatch.setattr(ChatProvider,"from_env",lambda:provider)
+    calls=[]
+    monkeypatch.setattr(f,"generate",lambda *args:(calls.append(args) or True))
+    assert f.run_live(tmp_path,tmp_path/"out",10000,60)
+    assert calls[0]==(tmp_path,tmp_path/"out",provider,10000,60)
+
+def test_generation_rejects_duplicate_requirements(tmp_path,orchestration):
+    first=next(iter(f.FAMILIES))
+    class Duplicate(Generator):
+        def generate(self,role,prompt,budget):
+            data=super().generate(role,prompt,budget)
+            data["requirements"]=spec_for(first).requirements
+            return data
+    out=tmp_path/"out"
+    assert not f.generate(tmp_path,out,Duplicate())
+    m=read_manifest(out)
+    assert len(m["accepted"])==1
+    assert any("Duplicate" in r.get("reason","") for r in m["attempts"])
+
+@pytest.mark.parametrize("allow_repair",[True,False])
+def test_candidate_repairs_invalid_tests(tmp_path,monkeypatch,candidate_setup,allow_repair):
+    spec,ids,provider=candidate_setup
+    original=f.independent_tests
+    calls=[]
+    def tests(*args,**kwargs):
+        calls.append(1)
+        if len(calls)==1:
+            raise ValueError("invalid mapping")
+        return original(*args,**kwargs)
+    monkeypatch.setattr(f,"independent_tests",tests)
+    monkeypatch.setattr(f,"validate_matrix",lambda *args:(trial(0,[],ids),trial(1,ids,[])))
+    args=(tmp_path,tmp_path,provider,Budget(10000,60),spec,"context",{})
+    if allow_repair:
+        assert f.build_candidate(*args)[1]["first_matrix_passed"]
+        assert len(calls)==2
+    else:
+        with pytest.raises(ValueError,match="invalid mapping"):
+            f.build_candidate(*args,allow_repair=False)
+        assert len(calls)==1
+
+def test_provider_failure_not_retried_as_patch_error(tmp_path,monkeypatch,candidate_setup):
+    spec,ids,provider=candidate_setup
+    def broken(*args):
+        raise ProviderFailure("provider_auth")
+    monkeypatch.setattr(f,"reference",broken)
+    with pytest.raises(ProviderFailure):
+        f.build_candidate(tmp_path,tmp_path,provider,Budget(10000,60),spec,"context",{})
+
+def test_matrix_regression_repair_target():
+    assert f.repair_target(trial(0,[],["a"]),trial(0,[],["a"],["old"]))=="reference"
+    assert f.repair_target(trial(0,[],["a"]),trial(0,[],[]))=="reject"
+
+def benchmark_input(tmp_path):
+    run=tmp_path/"run"
+    task=run/"tasks/click-task-001"
+    task.mkdir(parents=True)
+    (task/"instruction.md").write_text("New behavior")
+    data={"repository":REPOSITORY,"base_commit":COMMIT,"accepted":[
+        {"task":task.name,"sha256":e.package_hashes(task)}],"matrix_and_mutation_ready":False}
+    (run/"manifest.json").write_text(json.dumps(data))
+    return run,task,data
+
+@pytest.mark.parametrize("mode",["budget","source","not_ready","empty","name","hash","duplicate","model"])
+def test_benchmark_preconditions(tmp_path,monkeypatch,mode):
+    run,task,data=benchmark_input(tmp_path)
+    monkeypatch.setattr(e,"verify_clone",lambda p:p)
+    models={"a":Generator()}
+    kwargs={"fixture":True}
+    if mode=="budget": kwargs["tokens"]=1
+    if mode=="source": data["repository"]="bad"
+    if mode=="not_ready": kwargs["fixture"]=False
+    if mode=="empty": data["accepted"]=[]
+    if mode=="name": data["accepted"][0]["task"]="../bad"
+    if mode=="hash": data["accepted"][0]["sha256"]={}
+    if mode=="duplicate": data["accepted"]*=2
+    if mode=="model": models={"../bad":Generator()}
+    (run/"manifest.json").write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        e.benchmark(tmp_path,run,tmp_path/"out",models,**kwargs)
+
+def test_benchmark_scheduler_records_all_attempts(tmp_path,monkeypatch):
+    run,task,data=benchmark_input(tmp_path)
+    monkeypatch.setattr(e,"verify_clone",lambda p:p)
+    monkeypatch.setattr(e,"index",lambda p:[])
+    def evaluate(root,task,provider,ident,out,segments,tokens,seconds,repetition,fixture):
+        return {"taskId":task.name,"model":ident,"providerModel":ident,"outcome":"pass","reward":1,
+                "costUsd":None,"tokens":5,"durationMs":10,"fixture":fixture,"repetition":repetition}
+    monkeypatch.setattr(e,"evaluate_one",evaluate)
+    models={"a":Generator(),"b":Generator()}
+    rows=e.benchmark(tmp_path,run,tmp_path/"out",models,repetitions=3,fixture=True)
+    assert len(rows)==6
+    record=json.loads((tmp_path/"out/benchmark.json").read_text())
+    assert record["expected_attempts"]==6 and len(record["records"])==6
+    assert record["difficulty"][0]["observedDifficulty"]=="unrated"
+
+@pytest.mark.parametrize("mode",["source","empty","budget"])
+def test_policy_experiment_preconditions(tmp_path,monkeypatch,mode):
+    run,task,data=benchmark_input(tmp_path)
+    data["accepted"]=[dict(spec_for(next(iter(f.FAMILIES))).model_dump(),task=task.name)]
+    if mode=="source": data["repository"]="bad"
+    if mode=="empty": data["accepted"]=[]
+    (run/"manifest.json").write_text(json.dumps(data))
+    monkeypatch.setattr(e,"verify_clone",lambda p:p)
+    with pytest.raises(ValueError):
+        e.compare_policies(tmp_path,run,tmp_path/"out",Generator(),tokens=1 if mode=="budget" else 100000)
+
+@pytest.mark.parametrize("value",[
+    {},[{}],[{"id":"bad/path","endpoint":"https://example.com","model":"m","key_env":"TEST_KEY"}],
+    [{"id":"a","endpoint":"https://example.com","model":"m","key_env":"bad"}],
+    [{"id":"a","endpoint":"https://example.com","model":"","key_env":"TEST_KEY"}]])
+def test_invalid_solver_configs(monkeypatch,value):
+    monkeypatch.setenv("TEST_KEY","test")
+    monkeypatch.setenv("CODEFORGE_SOLVER_MODELS",json.dumps(value))
+    with pytest.raises(ValueError):
+        e.models_from_env()
