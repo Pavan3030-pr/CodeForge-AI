@@ -82,7 +82,9 @@ def test_cancel_recovery_and_terminal_immutability(tmp_path):
 def test_five_package_gate_exact_families(monkeypatch,tmp_path):
     from codeforge.competition import artifacts
     records=[{"task":f"click-task-{i:03d}","family":family,
-              "requirements":[f"Distinct {word} feature"]} for i,(family,word) in enumerate(zip(FAMILIES,["alpha","beta","gamma","delta","epsilon"]),1)]
+              "requirements":[f"Distinct {word} feature"],"nop":{"trial_id":f"{i}-nop"},
+              "oracle":{"trial_id":f"{i}-oracle"},"oracle_repeats":[{"trial_id":f"{i}-repeat-{j}"} for j in (2,3)],
+              "mutations":[{"trial":{"trial_id":f"{i}-mutant-{j}"}} for j in (1,2,3)]} for i,(family,word) in enumerate(zip(FAMILIES,["alpha","beta","gamma","delta","epsilon"]),1)]
     manifest={"accepted":records,"matrix_and_mutation_ready":True}
     monkeypatch.setattr(artifacts,"load_manifest",lambda run:manifest)
     monkeypatch.setattr(artifacts,"verify_task",lambda run,record:tmp_path)
