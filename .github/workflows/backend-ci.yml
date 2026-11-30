@@ -27,7 +27,7 @@ jobs:
         env:
           CODEFORGE_DOCKER_TEST: '1'
       - name: Measure branch coverage separately
-        run: pytest -q --cov=codeforge --cov-branch --cov-report=term-missing --cov-report=json:branch-coverage.json
+        run: pytest -q --cov=codeforge --cov-branch --cov-report=term-missing --cov-report=json:branch-coverage.json --cov-fail-under=100
         env:
           CODEFORGE_DOCKER_TEST: '1'
       - uses: actions/upload-artifact@v4
