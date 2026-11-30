@@ -1,0 +1,61 @@
+name: Five-package Harbor integration
+on:
+  push:
+    paths: ['backend/codeforge/competition/**','backend/scripts/five_fixture.py','backend/scripts/assemble_five_fixture.py','.github/workflows/five-package-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [1,2,3,4,5]
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[test]' 'harbor==0.25.0'
+      - run: python scripts/five_fixture.py ${{ matrix.fixture }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: five-fixture-${{ matrix.fixture }}
+          path: |
+            backend/five-fixture/run/baseline.json
+            backend/five-fixture/run/baseline-tests.log
+            backend/five-fixture/run/fixture-record.json
+            backend/five-fixture/run/tasks/
+            backend/five-fixture/run/candidates/
+          if-no-files-found: error
+          retention-days: 7
+  assemble:
+    needs: shard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[test]'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: five-fixture-*
+          path: backend/fixture-downloads
+      - run: python scripts/assemble_five_fixture.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: five-package-fixture-verified
+          path: |
+            backend/five-fixture-verified/integration-report.json
+            backend/five-fixture-verified/integration-fixtures-NOT-FOR-SUBMISSION.zip
+          retention-days: 7

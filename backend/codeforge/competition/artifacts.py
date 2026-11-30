@@ -174,12 +174,20 @@ def verify_task(run, record):
         raise ArtifactError("Traceability gate failed")
     return task
 
+def trial_ids(record):
+    return {t["trial_id"] for t in [record["nop"],record["oracle"],*record["oracle_repeats"],*[m["trial"] for m in record["mutations"]]]}
+
 def report(run):
     m=load_manifest(run)
     results=[]
+    used_trials=set()
     for record in m["accepted"]:
         try:
             verify_task(run,record)
+            ids=trial_ids(record)
+            if ids & used_trials:
+                raise ArtifactError("Trial identity reused across packages")
+            used_trials.update(ids)
             results.append({"taskId":record["task"],"family":record["family"],"verified":True,"issues":[]})
         except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
             results.append({"taskId":record["task"],"family":record.get("family"),"verified":False,
@@ -262,5 +270,9 @@ def archive(run,task_id=None):
                 z.writestr(entry,data)
         # Package contents only plus evidence manifest; no upstream clones or secrets.
         if task_id is None:
-            z.writestr("verification-report.json",json.dumps(report(run),indent=2))
+            entry=zipfile.ZipInfo("verification-report.json",date_time=(1980,1,1,0,0,0))
+            entry.compress_type=zipfile.ZIP_DEFLATED
+            entry.create_system=3
+            entry.external_attr=0o100644<<16
+            z.writestr(entry,json.dumps(report(run),indent=2,sort_keys=True))
     return buffer.getvalue()

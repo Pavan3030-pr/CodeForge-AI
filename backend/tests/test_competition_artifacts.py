@@ -54,10 +54,13 @@ def test_archive_complete_bundle_layout(tmp_path,monkeypatch):
         task.mkdir(parents=True)
         (task/"instruction.md").write_text(ident)
         rows.append({"task":ident,"family":family,"requirements":[behaviors[i-1]],
-            "sha256":package_hashes(task)})
+            "sha256":package_hashes(task),"nop":{"trial_id":f"{i}-nop"},
+            "oracle":{"trial_id":f"{i}-oracle"},"oracle_repeats":[{"trial_id":f"{i}-r{j}"} for j in (2,3)],
+            "mutations":[{"trial":{"trial_id":f"{i}-m{j}"}} for j in (1,2,3)]})
     manifest(tmp_path,rows)
     monkeypatch.setattr(a,"verify_task",lambda root,record:root/"tasks"/record["task"])
     assert a.report(tmp_path)["fivePackageGate"]
+    assert a.archive(tmp_path)==a.archive(tmp_path)
     with zipfile.ZipFile(io.BytesIO(a.archive(tmp_path))) as z:
         assert len(z.namelist())==6
         assert json.loads(z.read("verification-report.json"))["verified"]==5
@@ -67,6 +70,12 @@ def test_archive_complete_bundle_layout(tmp_path,monkeypatch):
         a.archive(tmp_path,"click-task-999")
     with pytest.raises(KeyError):
         a.passport(tmp_path,"click-task-999")
+    rows[1]["nop"]["trial_id"]=rows[0]["nop"]["trial_id"]
+    manifest(tmp_path,rows)
+    assert a.report(tmp_path)["verified"]==4
+    assert not a.report(tmp_path)["fivePackageGate"]
+    rows[1]["nop"]["trial_id"]="2-nop"
+    manifest(tmp_path,rows)
     (tmp_path/"tasks/click-task-001/instruction.md").write_text("modified")
     with pytest.raises(a.ArtifactError,match="changed during archive"):
         a.archive(tmp_path)
