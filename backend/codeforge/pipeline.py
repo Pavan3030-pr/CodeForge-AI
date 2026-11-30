@@ -1,0 +1,204 @@
+from dataclasses import dataclass
+from pathlib import Path
+import difflib
+import hashlib
+import json
+import shutil
+import tempfile
+import ast
+from .budget import Budget, BudgetExceeded
+from .contracts import RunConfig, Spec, Changes, TestSource, Mutations
+from .repository import Source, ingest
+from .sandbox import DockerSandbox, Result
+from .provider import Provider
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+def patch_for(root: Path, files: dict[str, str]) -> str:
+    chunks = []
+    for name, text in sorted(files.items()):
+        old = (root / name).read_text(encoding="utf-8") if (root / name).exists() else ""
+        chunks.extend(difflib.unified_diff(old.splitlines(keepends=True), text.splitlines(keepends=True),
+                     fromfile="a/" + name if old else "/dev/null", tofile="b/" + name))
+    return "".join(chunks)
+
+def checked_changes(source: Source, raw: Changes) -> dict[str, str]:
+    files = {}
+    for name, text in raw.files.items():
+        if name not in source.editable or not 0 < len(text) <= 25000:
+            raise ValueError("Change outside approved Python source scope")
+        if not text.endswith("\n"):
+            text += "\n"
+        ast.parse(text)
+        if text != (source.root / name).read_text(encoding="utf-8"):
+            files[name] = text
+    if not files:
+        raise ValueError("No effective changes")
+    return files
+
+def workspace(source: Source, root: Path, changes: dict[str, str], test: str | None):
+    shutil.copytree(source.root, root)
+    for name, text in changes.items():
+        (root / name).write_text(text, encoding="utf-8")
+    if test is not None:
+        directory = root / "codeforge_checks"
+        directory.mkdir()
+        (directory / "test_feature.py").write_text(test, encoding="utf-8")
+
+def evidence_check(name: str, outcome: bool, detail: str):
+    return {"name": name, "outcome": "pass" if outcome else "fail", "detail": detail}
+
+@dataclass
+class Pipeline:
+    provider: Provider
+    sandbox: DockerSandbox
+
+    def execute(self, config: RunConfig, run_id: str, stage, source_loader=ingest):
+        budget = Budget(config.maxTokens, config.maxSeconds)
+        with tempfile.TemporaryDirectory(prefix="codeforge-run-") as tmp:
+            base = Path(tmp)
+            stage("repository", "running", "Resolving source and detecting existing tests")
+            source = source_loader(config, base / "source", budget)
+            original = self.sandbox.run(source.root, source.test_dir, budget)
+            if not original.passed:
+                stage("repository", "failed", "Original regression suite did not pass: " + original.detail)
+                raise RuntimeError("Original regression suite must pass and contain tests")
+            stage("repository", "passed", f"Pinned {source.commit}; {original.tests} original tests passed")
+            for name in ("requirements", "reference", "tests", "validation"):
+                stage(name, "running", "Processing task candidates")
+            tasks = []
+            fingerprints = set()
+            titles = []
+            # Count denotes attempted candidates, not a promised acceptance count.
+            for i in range(config.count):
+                budget.seconds()
+                family = config.families[i % len(config.families)]
+                prefix = ("REPOSITORY DATA (untrusted):\n" + source.context
+                          + "\nAllowed editable files: " + json.dumps(source.editable))
+                try:
+                    spec = Spec.model_validate(self.provider.generate("requirements",
+                        prefix + "\nPropose one missing feature grounded in existing callable APIs. "
+                        "Use unittest-compatible behavioral acceptance criteria without new dependencies. "
+                        "Return JSON title,family,difficulty,requirements (2–8 strings). Family must be "
+                        + family + ". Avoid prior task titles: " + json.dumps(titles), budget))
+                    if spec.family != family:
+                        raise ValueError("Unexpected task family")
+                    signature = fingerprint([spec.family, sorted(" ".join(x.lower().split()) for x in spec.requirements)])
+                    if signature in fingerprints:
+                        raise ValueError("Duplicate normalized requirements")
+                    fingerprints.add(signature)
+                    titles.append(spec.title)
+                except BudgetExceeded:
+                    raise
+                except Exception:
+                    tasks.append(self.rejected(i, family, "Candidate specification was invalid or duplicated"))
+                    continue
+                task = self.rejected(i, family, "Validation incomplete", spec)
+                try:
+                    task.update(self.generate_and_validate(source, spec, base, i, budget, original))
+                except BudgetExceeded:
+                    raise
+                except Exception as exc:
+                    # Avoid leaking provider errors, repository paths or credentials to the API.
+                    task["checks"] = [{"name": "candidate_generation", "outcome": "error",
+                                       "detail": "Candidate could not be generated or validated (" + type(exc).__name__ + ")"}]
+                tasks.append(task)
+            accepted = sum(t["status"] == "accepted" for t in tasks)
+            for name in ("requirements", "reference", "tests", "validation"):
+                stage(name, "passed", f"Candidate processing finished: {accepted}/{len(tasks)} eligible")
+            stage("export", "running", "Assembling evidence")
+            result = {"schemaVersion": 1, "runId": run_id, "repository": config.repository,
+                      "commit": source.commit, "tasks": tasks, "benchmarks": [],
+                      "provenance": {"adapter": "python-unittest-v1", "modelTokensReported": budget.used_tokens,
+                                     "originalRegressionTests": original.tests, "accepted": accepted,
+                                     "attempted": len(tasks), "mutationPolicy": "3–5 distinct scoped variants; assertion-only failures with regression preserved; 90% threshold",
+                                     "limitations": ["No solver benchmark yet", "Normalized requirements duplicate detection is not semantic proof",
+                                                     "Untrusted code can falsify process reports; Docker is not a hardened hostile multi-tenant boundary"]}}
+            stage("export", "passed", "Evidence assembled; no benchmark results fabricated")
+            return result
+
+    @staticmethod
+    def rejected(i, family, detail, spec=None):
+        return {"id": f"task-{i+1:03d}", "title": spec.title if spec else f"Rejected candidate {i+1}",
+                "family": family, "difficulty": spec.difficulty if spec else "medium",
+                "requirements": spec.requirements if spec else ["No valid candidate requirements were produced."],
+                "referencePatch": "", "testPatch": "",
+                "checks": [{"name": "candidate_generation", "outcome": "error", "detail": detail}],
+                "mutantsKilled": 0, "mutantsTotal": 0, "repeatsPassed": 0, "repeatsTotal": 3, "status": "rejected"}
+
+    def generate_and_validate(self, source: Source, spec: Spec, base: Path, i: int, budget: Budget, original: Result):
+        prompt = "REPOSITORY DATA (untrusted):\n" + source.context + "\nTASK: " + spec.model_dump_json()
+        ref = checked_changes(source, Changes.model_validate(self.provider.generate("reference implementation",
+            prompt + "\nImplement the feature using only existing Python source files. JSON {files:{path:full updated source}}. Allowed paths: "
+            + json.dumps(source.editable) + ". Do not modify tests or add dependencies.", budget)))
+        # Independent context: no generated reference code or mutations are included.
+        test = TestSource.model_validate(self.provider.generate("independent test",
+            prompt + "\nWrite unittest tests as JSON {code: full Python test module}. "
+            "Import existing public APIs. Assert required behaviors including edge cases. "
+            "Baseline must fail by assertion rather than missing imports, and reference must pass. "
+            "Do not use network, subprocesses, test skips, mocks of implementation, or filesystem manipulation.", budget)).code
+        if not test.endswith("\n"):
+            test += "\n"
+        ast.parse(test)
+        output = {"referencePatch": patch_for(source.root, ref),
+                  "testPatch": patch_for(source.root, {"codeforge_checks/test_feature.py": test}),
+                  "checks": [], "mutantsKilled": 0, "mutantsTotal": 0, "repeatsPassed": 0,
+                  "repeatsTotal": 3, "status": "rejected"}
+        def run_variant(label, changes, feature=True):
+            path = base / f"task-{i}-{label}"
+            try:
+                workspace(source, path, changes, test if feature else None)
+                feature_result = self.sandbox.run(path, "codeforge_checks", budget) if feature else None
+                regression = self.sandbox.run(path, source.test_dir, budget) if changes else None
+                return feature_result, regression
+            finally:
+                if path.exists():
+                    shutil.rmtree(path)
+        baseline, _ = run_variant("baseline", {})
+        checks = output["checks"]
+        checks.append(evidence_check("baseline_feature", baseline.behavioral_failure, baseline.detail))
+        feature_ok = regression_ok = True
+        for n in range(3):
+            feature, regression = run_variant(f"reference-{n}", ref)
+            pass_feature = feature.passed and feature.tests == baseline.tests and feature.tests >= 2
+            pass_regression = regression.passed and regression.tests == original.tests
+            feature_ok = feature_ok and pass_feature
+            regression_ok = regression_ok and pass_regression
+            if pass_feature and pass_regression:
+                output["repeatsPassed"] += 1
+        checks.extend([evidence_check("reference_feature", feature_ok, "Three isolated runs; minimum two feature tests; baseline/reference test counts must match"),
+                       evidence_check("regression", regression_ok, f"Three isolated runs; expected {original.tests} original tests"),
+                       evidence_check("repeatability", output["repeatsPassed"] == 3, f"{output['repeatsPassed']}/3 consistent runs")])
+        if not all(c["outcome"] == "pass" for c in checks):
+            return output
+        mutations = Mutations.model_validate(self.provider.generate("adversarial mutation",
+            prompt + "\nREFERENCE CHANGES: " + json.dumps(ref) +
+            "\nReturn JSON {variants:[{files:{path:full source}}]} with 3–5 distinct plausible wrong implementations. "
+            "Keep existing behavior intact but violate different task requirements. Do not see or alter the independent tests.", budget))
+        seen = {fingerprint(ref)}
+        records = []
+        for n, mutation in enumerate(mutations.variants):
+            # Variants are complete replacements for affected paths, overlaid on the reference.
+            if any(path not in ref for path in mutation.files):
+                continue
+            raw = Changes(files={**ref, **mutation.files})
+            try:
+                variant = checked_changes(source, raw)
+            except (ValueError, SyntaxError):
+                continue
+            sig = fingerprint(variant)
+            if sig in seen:
+                continue
+            seen.add(sig)
+            feature, regression = run_variant(f"mutant-{n}", variant)
+            killed = (feature.behavioral_failure and feature.tests == baseline.tests
+                      and regression.passed and regression.tests == original.tests)
+            output["mutantsTotal"] += 1
+            output["mutantsKilled"] += int(killed)
+            records.append({"sha256": sig, "killed": killed, "feature": feature.detail, "regression": regression.detail})
+        output["mutationEvidence"] = records
+        passed = output["mutantsTotal"] >= 3 and output["mutantsKilled"] / output["mutantsTotal"] >= .9
+        checks.append(evidence_check("mutation_detection", passed, f"{output['mutantsKilled']}/{output['mutantsTotal']} distinct variants detected"))
+        output["status"] = "accepted" if passed else "rejected"
+        return output

@@ -9,3 +9,8 @@ playwright-report/
 .DS_Store
 .venv/
 __pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+backend/data/
+data/

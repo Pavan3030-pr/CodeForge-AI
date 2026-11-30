@@ -1,0 +1,28 @@
+name: Backend CI
+on:
+  push:
+    paths: ['backend/**', '.github/workflows/backend-ci.yml']
+  pull_request:
+    paths: ['backend/**', '.github/workflows/backend-ci.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[test]'
+      - run: python -m pip_audit
+      - run: python -m compileall -q codeforge
+      - run: ruff check codeforge tests --select E9,F63,F7,F82
+      - run: docker build -t codeforge-sandbox:local sandbox
+      - run: pytest -q
+        env:
+          CODEFORGE_DOCKER_TEST: '1'
