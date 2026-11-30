@@ -16,13 +16,14 @@ def validate_config(config):
 class CompetitionService:
     def __init__(self,provider=None):
         self.provider=provider or ChatProvider.from_env()
+        self.resume_from=None
     def execute(self,config,run_id,stage,checkpoint,root:Path):
         validate_config(config)
         root.mkdir(parents=True,exist_ok=False)
         out=root/"output"
         with cancellation_scope(checkpoint):
             complete=generate(root/"click",out,self.provider,config.maxTokens,config.maxSeconds,
-                              progress=stage,checkpoint=checkpoint)
+                              progress=stage,checkpoint=checkpoint,resume_from=self.resume_from)
         checkpoint()
         if not (out/"manifest.json").is_file():
             raise RuntimeError("No competition evidence produced")

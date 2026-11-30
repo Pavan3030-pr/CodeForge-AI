@@ -114,7 +114,7 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         finally:
             capacity.release()
 
-    def enqueue(config,retry_of=None):
+    def enqueue(config,retry_of=None,resume_from=None):
         if selected=="competition":
             try:
                 validate_config(config)
@@ -125,6 +125,10 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
                 pipeline_factory() if pipeline_factory else Pipeline(ChatProvider.from_env(),DockerSandbox()))
         except (RuntimeError,ValueError) as exc:
             raise HTTPException(503,str(exc)) from None
+        if resume_from is not None:
+            if not isinstance(engine,CompetitionService):
+                raise HTTPException(409,"Checkpoint recovery is unavailable for this adapter")
+            engine.resume_from=resume_from
         if not capacity.acquire(blocking=False):
             raise HTTPException(429,"Run queue is full")
         ident=uuid.uuid4().hex
@@ -163,6 +167,20 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         if state["status"] not in {"failed","cancelled"} or not state.get("config") or state.get("mode")!=selected:
             raise HTTPException(409,"Run cannot be retried in this mode")
         return enqueue(RunConfig.model_validate(state["config"]),retry_of=run_id)
+
+    @app.post("/api/v1/runs/{run_id}/resume",status_code=202)
+    def resume(run_id:str):
+        state,_=lookup(run_id)
+        if selected!="competition" or state["status"] not in {"failed","cancelled"} or not state.get("config"):
+            raise HTTPException(409,"Only interrupted competition runs can be resumed")
+        out=run_output(run_id)
+        try:
+            audit=artifacts.report(out)
+            if audit["verified"]==0 or audit["verified"]!=audit["accepted"]:
+                raise ValueError("No valid task checkpoints")
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            raise HTTPException(409,"No recoverable verified checkpoints") from None
+        return enqueue(RunConfig.model_validate(state["config"]),retry_of=run_id,resume_from=out)
 
     @app.get("/api/v1/runs/{run_id}/evidence")
     def evidence(run_id:str):

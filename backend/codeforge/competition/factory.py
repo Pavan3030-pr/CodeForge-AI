@@ -105,7 +105,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
             break
     raise ValueError("Harbor matrix failed after bounded repair")
 
-def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None):
+def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None,resume_from=None):
     progress=progress or (lambda *args: None)
     budget=Budget(tokens,seconds,checkpoint=checkpoint)
     budget.seconds()
@@ -127,13 +127,21 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
     records,attempts,seen=[],[],set()
     task_root=out/"tasks"
     task_root.mkdir()
+    recovery=None
+    if resume_from is not None:
+        from .recovery import restore_verified
+        records,recovery=restore_verified(resume_from,out,baseline,upstream_sha,budget.seconds)
+        seen={hashlib.sha256(" ".join(sorted(" ".join(x.lower().split()) for x in r["requirements"])).encode()).hexdigest() for r in records}
+        progress("validation","running",f"Recovered {len(records)} verified task checkpoints")
     def save_manifest():
         write_json(out/"manifest.json",{"repository":REPOSITORY,"base_commit":COMMIT,"upstream_commit":upstream_sha,
-            "model":provider.model,"tokens_reported":budget.used_tokens,"provider_usage":getattr(provider,"usage",[]),"accepted":records,"attempts":attempts,
+            "model":provider.model,"recovery":recovery,"tokens_reported":budget.used_tokens,"provider_usage":getattr(provider,"usage",[]),"accepted":records,"attempts":attempts,
             "matrix_and_mutation_ready":len(records)==5,"submission_ready":False,
             "remaining_release_checks":["live-model evidence review","independent novelty review","official submission audit"]})
     save_manifest()
     for family,file in FAMILIES.items():
+        if any(r['family']==family for r in records):
+            continue
         for attempt in range(1,4):
             candidate=out/"candidates"/(str(list(FAMILIES).index(family)+1)+"-"+str(attempt))
             candidate.mkdir(parents=True)
@@ -166,7 +174,8 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 progress("requirements","passed","Candidate reviewed against upstream excerpts")
                 task,evidence=build_candidate(root,candidate,provider,budget,spec,context,baseline,progress=progress)
                 budget.seconds()
-                target=task_root/f"click-task-{len(records)+1:03d}"
+                next_id=next(i for i in range(1,6) if not (task_root/f"click-task-{i:03d}").exists())
+                target=task_root/f"click-task-{next_id:03d}"
                 shutil.copytree(task,target)
                 records.append({"task":target.name,"family":family,"title":spec.title,"requirements":spec.requirements,
                     "difficulty":spec.difficulty,"novelty_review":review,"candidate":entry["candidate"],**evidence})
