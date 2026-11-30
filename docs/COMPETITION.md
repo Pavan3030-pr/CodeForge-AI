@@ -41,3 +41,19 @@ Each solver receives the public instruction and original repository excerpts onl
 python -m codeforge.competition experiment --source ../work/click --run ../work/run-001 --out ../work/policy-001 --tokens 100000 --seconds 1800
 ```
 This separate experiment compares single-attempt generation with bounded repair on the same previously accepted public specs and model, equal per-candidate resource caps, alternating policy order, and identical actual Harbor final gates. It records acceptance, rejection, errors, consumed tokens and elapsed time. Selection bias and the small sample are explicitly disclosed. It does not claim the full discovery pipeline has been independently compared. Live execution needs credentials. USD usage is recorded only when the provider explicitly reports USD cost, not inferred from token counts.
+
+## Milestone 3 — local API
+By default `uvicorn codeforge.api:app --host 127.0.0.1 --port 8000` now uses the Click/Harbor factory, not the old generic engine. Install Harbor 0.25.0 in that environment. Set `CODEFORGE_MODE=development` only to use the generic adapter. The frontend competition-specific controls are a later milestone; use the following API contract in the interim.
+
+- GET /api/v1/competition/config: exact pinned source, count and task families.
+- POST /api/v1/runs: same RunConfig schema; repository must be Click, ref pinned SHA or 8.5.1, count 5, all five designated families. Configure authorized AI credentials first.
+- GET /api/v1/runs: latest 50 persisted runs.
+- GET /api/v1/runs/{id}: status, config, recent stage events, cancellation state.
+- POST /api/v1/runs/{id}/cancel with {}: queued runs cancel immediately; active runs request cooperative cancellation at safe boundaries. An active Docker/Harbor invocation may finish first. Do not interpret the request as immediate container termination.
+- POST /api/v1/runs/{id}/retry with {}: failed or cancelled run starts over using saved config under new ID, preserving original evidence. Restart marks interrupted runs failed/cancelled; no mid-container resume.
+- GET /api/v1/runs/{id}/evidence: frontend-compatible evidence from verified stored artifacts (terminal runs only).
+- GET /api/v1/runs/{id}/report: per-task integrity and validation gate status.
+- GET /api/v1/runs/{id}/tasks/{taskId}/passport: provenance, actual rewards, traceability and mutation records.
+- GET /api/v1/runs/{id}/packages/{taskId}: individual verified Harbor ZIP.
+- GET /api/v1/runs/{id}/packages: five-package ZIP only after all five distinct packages pass recorded artifact checks. This is not final organizer submission approval.
+Run storage is adjacent to CODEFORGE_DB in competition-runs/. Never delete it while a job is active. Only one local worker process is supported. Current API is intentionally local/single-user; do not expose publicly. Benchmark execution remains a separate CLI command. Package hashes and trial logs are rechecked on reads, but local writable artifacts are not cryptographically authenticated against a hostile host or malicious generated code. Baseline/upstream operations have their own bounded timeouts; full cancellation and strict end-to-end resource accounting need additional hardening.

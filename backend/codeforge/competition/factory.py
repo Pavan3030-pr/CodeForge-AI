@@ -10,7 +10,7 @@ from .quality import requirement_overlap
 from .intelligence import index, symbols, retrieve, render, upstream_snapshot, review_candidate
 from .traceability import validate_trace, failed_requirements, attach_observations
 from .validation import validate_matrix, validate_strength
-from ..budget import Budget, BudgetExceeded
+from ..budget import Budget, BudgetExceeded, RunCancelled
 from ..provider import ChatProvider
 from ..contracts import Spec
 
@@ -46,23 +46,28 @@ def repair_target(nop,oracle):
         return "reference"
     return "reject"
 
-def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_repair=True):
+def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_repair=True,progress=None):
+    progress=progress or (lambda *args: None)
+    progress('reference','running','Generating scoped reference patch')
     try:
         patch=reference(provider,budget,context)
         validate_patch(root,patch)
-    except BudgetExceeded:
+    except (BudgetExceeded, RunCancelled):
         raise
     except (ValueError,RuntimeError,KeyError,TypeError):
         if not allow_repair:
             raise
         patch=reference(provider,budget,context,"Previous patch was invalid or out of scope. Generate a valid git diff against the supplied baseline.")
         validate_patch(root,patch)
+    progress('reference','passed','Reference patch passed scope checks')
+    progress('tests','running','Generating independent tests and traceability')
     try:
         tests,trace=independent_tests(provider,budget,context,spec.requirements)
     except (ValueError,KeyError,TypeError,SyntaxError):
         if not allow_repair:
             raise
         tests,trace=independent_tests(provider,budget,context,spec.requirements,"Previous test syntax or requirement mapping was invalid; correct it.")
+    progress('tests','passed','Test structure and mapping validated')
     repairs=[]
     for iteration in range(2 if allow_repair else 1):
         folder=candidate/f"validation-{iteration}"
@@ -70,12 +75,14 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         task=folder/"task"
         hashes=write_task(root,task,spec.model_dump(),patch,tests,baseline)
         write_json(folder/"trace.json",trace)
+        progress('validation','running',f'Harbor matrix, attempt {iteration+1}')
         nop,oracle=validate_matrix(task,folder,budget)
         write_json(folder/"matrix.json",{"nop":nop,"oracle":oracle})
         if accepted(nop,oracle):
             raw=provider.generate("adversarial mutation",context+"\nReference patch:\n"+patch+
                 "\nReturn JSON {patches:[three distinct complete unified git diffs from baseline]}. "
                 "Each must be a plausible wrong implementation, preserve existing behavior, and modify only existing src/click Python files. No test access.",budget)
+            progress("validation","running","Oracle repetitions and adversarial mutations")
             repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,raw["patches"],folder,budget)
             return task,{"sha256":hashes,"nop":nop,"oracle":oracle,"oracle_repeats":repeats,"mutations":mutations,
                 "traceability":attach_observations(trace,nop,oracle),"repairs":repairs,
@@ -83,6 +90,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         if iteration or not allow_repair:
             break
         target=repair_target(nop,oracle)
+        progress("validation","running","Bounded repair: "+target)
         repairs.append({"target":target,"nop_reward":nop["reward"],"oracle_reward":oracle["reward"]})
         write_json(candidate/"repairs.json",repairs)
         if target=="reference":
@@ -97,17 +105,25 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
             break
     raise ValueError("Harbor matrix failed after bounded repair")
 
-def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
+def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None):
+    progress=progress or (lambda *args: None)
+    budget=Budget(tokens,seconds,checkpoint=checkpoint)
+    budget.seconds()
+    progress('repository','running','Cloning pinned Click baseline')
     root=prepare_clone(root)
     if out.exists():
         raise FileExistsError("Use a new output directory for each run")
     out.mkdir(parents=True)
-    budget=Budget(tokens,seconds)
+    budget.seconds()
+    progress('repository','running','Running native Click pytest baseline')
     baseline=run_baseline(root,out)
+    budget.seconds()
     upstream=out/"upstream"
     upstream_sha=upstream_snapshot(upstream)
     baseline_index=index(root)
     upstream_index=index(upstream)
+    budget.seconds()
+    progress('repository','passed',f'{len(baseline["passed"])} native tests passed; pinned source verified')
     records,attempts,seen=[],[],set()
     task_root=out/"tasks"
     task_root.mkdir()
@@ -123,6 +139,8 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
             candidate.mkdir(parents=True)
             entry={"family":family,"attempt":attempt,"status":"rejected","candidate":str(candidate.relative_to(out))}
             try:
+                budget.seconds()
+                progress("requirements","running",f"{family}: candidate {attempt}/3")
                 inventory=symbols(root,file)
                 discovery=render(retrieve(baseline_index," ".join(inventory)+" "+family,file,9000))
                 prior=[{"title":r["title"],"requirements":r["requirements"],"family":r["family"]} for r in records]
@@ -145,7 +163,9 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
                 excerpts=retrieve(baseline_index,spec.title+" "+" ".join(spec.requirements),file)
                 context="Untrusted baseline source and existing tests:\n"+render(excerpts)+"\nSpecification: "+spec.model_dump_json()
                 write_json(candidate/"source-context.json",[{"path":s.path,"start":s.start,"end":s.end} for s in excerpts])
-                task,evidence=build_candidate(root,candidate,provider,budget,spec,context,baseline)
+                progress("requirements","passed","Candidate reviewed against upstream excerpts")
+                task,evidence=build_candidate(root,candidate,provider,budget,spec,context,baseline,progress=progress)
+                budget.seconds()
                 target=task_root/f"click-task-{len(records)+1:03d}"
                 shutil.copytree(task,target)
                 records.append({"task":target.name,"family":family,"title":spec.title,"requirements":spec.requirements,
@@ -154,7 +174,13 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
                 entry["status"]="accepted"
                 attempts.append(entry)
                 save_manifest()
+                progress("validation","passed",f"{len(records)}/5 tasks accepted")
                 break
+            except RunCancelled:
+                entry["reason"]="Cancellation requested"
+                attempts.append(entry)
+                save_manifest()
+                raise
             except BudgetExceeded:
                 entry["reason"]="Budget exhausted"
                 attempts.append(entry)
@@ -166,6 +192,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
                 save_manifest()
         else:
             return False
+    progress("export","running","Preparing persistent evidence")
     return len(records)==5
 
 def run_live(root,out,tokens,seconds):

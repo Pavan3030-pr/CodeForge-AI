@@ -28,7 +28,7 @@ def test_api_contract(tmp_path):
 
 def test_missing_provider(tmp_path, monkeypatch):
     monkeypatch.delenv("CODEFORGE_AI_KEY", raising=False)
-    with TestClient(create_app(tmp_path / "db.sqlite"), base_url="http://localhost:8000") as client:
+    with TestClient(create_app(tmp_path / "db.sqlite", mode="development"), base_url="http://localhost:8000") as client:
         assert client.post("/api/v1/runs", json=config().model_dump()).status_code == 503
 
 def test_restart_marks_incomplete_failed(tmp_path):

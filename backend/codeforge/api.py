@@ -2,97 +2,210 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import re
 import threading
 import uuid
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import RunConfig
 from .pipeline import Pipeline
 from .provider import ChatProvider
 from .sandbox import DockerSandbox
-from .store import Store
+from .store import Store, TERMINAL
+from .budget import RunCancelled
+from .competition import artifacts
+from .competition.service import CompetitionService, validate_config
+from .competition.baseline import REPOSITORY, COMMIT, HARBOR_VERSION
+from .competition.factory import FAMILIES
 
-def create_app(store_path=None, pipeline_factory=None):
-    store = Store(Path(store_path or os.getenv("CODEFORGE_DB", "data/runs.sqlite3")))
-    capacity = threading.BoundedSemaphore(2)
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="codeforge")
+def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mode=None,artifact_root=None):
+    path=Path(store_path or os.getenv("CODEFORGE_DB","data/runs.sqlite3"))
+    store=Store(path)
+    root=Path(artifact_root or path.parent/"competition-runs").resolve()
+    root.mkdir(parents=True,exist_ok=True)
+    selected=mode or ("development" if pipeline_factory else os.getenv("CODEFORGE_MODE","competition"))
+    if selected not in {"competition","development"}:
+        raise ValueError("Invalid CODEFORGE_MODE")
+    capacity=threading.BoundedSemaphore(2)
+    pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="codeforge")
 
     @asynccontextmanager
     async def lifespan(_app):
         yield
-        pool.shutdown(wait=True, cancel_futures=False)
+        for state in store.list(100):
+            if state["status"] not in TERMINAL:
+                store.cancel(state["runId"])
+        pool.shutdown(wait=True,cancel_futures=False)
 
-    app = FastAPI(title="CodeForge API", version="0.1.0", lifespan=lifespan)
-
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    app=FastAPI(title="CodeForge API",version="0.3.0",lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1"])
 
     @app.middleware("http")
-    async def local_boundary(request: Request, call_next):
-        # Single-user local developer service; no public multi-tenant deployment.
-        origin = request.headers.get("origin")
-        if origin and origin not in {"http://localhost:5173", "http://127.0.0.1:5173",
-                                    "http://localhost:8000", "http://127.0.0.1:8000"}:
-            return JSONResponse({"detail": "Origin not permitted"}, status_code=403)
-        if request.method == "POST":
+    async def local_boundary(request:Request,call_next):
+        origin=request.headers.get("origin")
+        if origin and origin not in {"http://localhost:5173","http://127.0.0.1:5173",
+                                     "http://localhost:8000","http://127.0.0.1:8000"}:
+            return JSONResponse({"detail":"Origin not permitted"},status_code=403)
+        if request.method=="POST":
             try:
-                size = int(request.headers.get("content-length", "-1"))
+                size=int(request.headers.get("content-length","-1"))
             except ValueError:
-                size = -1
-            if size < 0 or size > 16384:
-                return JSONResponse({"detail": "Request length required; maximum 16 KiB"}, status_code=413)
+                size=-1
+            if size<0 or size>16384:
+                return JSONResponse({"detail":"Request length required; maximum 16 KiB"},status_code=413)
         return await call_next(request)
 
     @app.get("/api/v1/health")
     def health():
-        return {"status": "ok", "providerConfigured": bool(pipeline_factory or (
+        return {"status":"ok","mode":selected,"providerConfigured":bool(pipeline_factory or competition_factory or (
             os.getenv("CODEFORGE_AI_KEY") and os.getenv("CODEFORGE_AI_MODEL") and os.getenv("CODEFORGE_AI_ENDPOINT"))),
-                "adapter": "python-unittest-v1"}
+            "adapter":"click-harbor-0.25.0" if selected=="competition" else "python-unittest-v1"}
 
-    def worker(run_id, config, pipeline):
+    @app.get("/api/v1/competition/config")
+    def competition_config():
+        return {"repository":REPOSITORY,"ref":COMMIT,"count":5,"families":list(FAMILIES),
+                "harborVersion":HARBOR_VERSION,"mode":selected}
+
+    def lookup(run_id):
+        if not re.fullmatch(r"[a-f0-9]{32}",run_id):
+            raise HTTPException(404,"Run not found")
+        record=store.read(run_id)
+        if record is None:
+            raise HTTPException(404,"Run not found")
+        return record
+
+    def run_output(run_id):
+        state,_=lookup(run_id)
+        if state.get("mode")!="competition":
+            raise HTTPException(409,"Not a competition run")
+        if state["status"] not in TERMINAL:
+            raise HTTPException(409,"Run is still active")
+        out=root/run_id/"output"
+        if not (out/"manifest.json").is_file():
+            raise HTTPException(409,"Competition evidence unavailable")
+        return out
+
+    def worker(run_id,config,engine):
+        def checkpoint():
+            state=store.read(run_id)[0]
+            if state.get("cancelRequested") or state["status"]=="cancelled":
+                raise RunCancelled("Cancellation requested")
+        def stage(name,outcome,detail):
+            checkpoint()
+            store.update(run_id,stage=(name,outcome,detail))
         try:
-            store.update(run_id, status="running")
-            result = pipeline.execute(config, run_id,
-                lambda name, outcome, detail: store.update(run_id, stage=(name, outcome, detail)))
-            store.update(run_id, status="completed", evidence=result)
-        except Exception:
-            store.update(run_id, status="failed")
+            checkpoint()
+            store.update(run_id,status="running")
+            checkpoint()
+            if selected=="competition":
+                complete,result=engine.execute(config,run_id,stage,checkpoint,root/run_id)
+                checkpoint()
+                store.update(run_id,status="completed" if complete else "failed",evidence=result,
+                    reason="Five packages verified; independent submission review remains" if complete else "Incomplete competition run; retained evidence")
+            else:
+                result=engine.execute(config,run_id,stage)
+                checkpoint()
+                store.update(run_id,status="completed",evidence=result)
+        except RunCancelled:
+            store.update(run_id,status="cancelled",reason="Cancelled at safe boundary")
+        except Exception as exc:
+            store.update(run_id,status="failed",reason="Execution stopped ("+type(exc).__name__+"); inspect retained logs")
         finally:
             capacity.release()
 
-    @app.post("/api/v1/runs", status_code=202)
-    def create(config: RunConfig):
+    def enqueue(config,retry_of=None):
+        if selected=="competition":
+            try:
+                validate_config(config)
+            except ValueError as exc:
+                raise HTTPException(422,str(exc)) from None
         try:
-            pipeline = pipeline_factory() if pipeline_factory else Pipeline(ChatProvider.from_env(), DockerSandbox())
-        except (RuntimeError, ValueError) as exc:
-            raise HTTPException(503, str(exc)) from None
+            engine=(competition_factory() if competition_factory else CompetitionService()) if selected=="competition" else (
+                pipeline_factory() if pipeline_factory else Pipeline(ChatProvider.from_env(),DockerSandbox()))
+        except (RuntimeError,ValueError) as exc:
+            raise HTTPException(503,str(exc)) from None
         if not capacity.acquire(blocking=False):
-            raise HTTPException(429, "Run queue is full")
-        run_id = uuid.uuid4().hex
+            raise HTTPException(429,"Run queue is full")
+        ident=uuid.uuid4().hex
         try:
-            store.create(run_id)
-            pool.submit(worker, run_id, config, pipeline)
+            store.create(ident,config.model_dump(),selected,retry_of)
+            pool.submit(worker,ident,config,engine)
         except Exception:
             capacity.release()
-            raise HTTPException(500, "Unable to schedule run") from None
-        return {"runId": run_id}
+            if store.read(ident):
+                store.update(ident,status="failed",reason="Unable to schedule run")
+            raise HTTPException(500,"Unable to schedule run") from None
+        return {"runId":ident}
+
+    @app.post("/api/v1/runs",status_code=202)
+    def create(config:RunConfig):
+        return enqueue(config)
+
+    @app.get("/api/v1/runs")
+    def history():
+        return {"runs":store.list()}
 
     @app.get("/api/v1/runs/{run_id}")
-    def status(run_id: str):
-        record = store.read(run_id)
-        if record is None:
-            raise HTTPException(404, "Run not found")
-        return record[0]
+    def status(run_id:str):
+        return lookup(run_id)[0]
+
+    @app.post("/api/v1/runs/{run_id}/cancel",status_code=202)
+    def cancel(run_id:str):
+        state,_=lookup(run_id)
+        if state["status"] in TERMINAL:
+            raise HTTPException(409,"Run already finished")
+        return store.cancel(run_id)
+
+    @app.post("/api/v1/runs/{run_id}/retry",status_code=202)
+    def retry(run_id:str):
+        state,_=lookup(run_id)
+        if state["status"] not in {"failed","cancelled"} or not state.get("config") or state.get("mode")!=selected:
+            raise HTTPException(409,"Run cannot be retried in this mode")
+        return enqueue(RunConfig.model_validate(state["config"]),retry_of=run_id)
 
     @app.get("/api/v1/runs/{run_id}/evidence")
-    def evidence(run_id: str):
-        record = store.read(run_id)
-        if record is None:
-            raise HTTPException(404, "Run not found")
-        if record[1] is None:
-            raise HTTPException(409, "Evidence unavailable; inspect run status")
-        return record[1]
+    def evidence(run_id:str):
+        state,saved=lookup(run_id)
+        if state.get("mode")=="competition":
+            out=run_output(run_id)
+            try:
+                return artifacts.evidence(out,run_id)
+            except (OSError,ValueError,KeyError,TypeError):
+                raise HTTPException(409,"Stored evidence failed verification") from None
+        if saved is None:
+            raise HTTPException(409,"Evidence unavailable; inspect run status")
+        return saved
+
+    def read_artifact(run_id,fn,*args):
+        out=run_output(run_id)
+        try:
+            return fn(out,*args)
+        except KeyError:
+            raise HTTPException(404,"Requested task or artifact unavailable") from None
+        except (OSError,ValueError,TypeError,AttributeError):
+            raise HTTPException(409,"Artifact integrity or completeness check failed") from None
+
+    @app.get("/api/v1/runs/{run_id}/report")
+    def report(run_id:str):
+        return read_artifact(run_id,artifacts.report)
+
+    @app.get("/api/v1/runs/{run_id}/tasks/{task_id}/passport")
+    def passport(run_id:str,task_id:str):
+        return read_artifact(run_id,artifacts.passport,task_id)
+
+    @app.get("/api/v1/runs/{run_id}/packages/{task_id}")
+    def package(run_id:str,task_id:str):
+        if not re.fullmatch(r"click-task-\d{3}",task_id):
+            raise HTTPException(404,"Task not found")
+        data=read_artifact(run_id,artifacts.archive,task_id)
+        return Response(data,media_type="application/zip",headers={"Content-Disposition":f'attachment; filename="{task_id}.zip"'})
+
+    @app.get("/api/v1/runs/{run_id}/packages")
+    def packages(run_id:str):
+        data=read_artifact(run_id,artifacts.archive)
+        return Response(data,media_type="application/zip",headers={"Content-Disposition":'attachment; filename="codeforge-five-tasks.zip"'})
 
     return app
 
-app = create_app()
+app=create_app()

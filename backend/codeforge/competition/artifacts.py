@@ -1,0 +1,196 @@
+"""Read persistent competition evidence and gate archives on observed Harbor trials."""
+import difflib
+import io
+import json
+import re
+import zipfile
+from pathlib import Path
+from .baseline import COMMIT, REPOSITORY, HARBOR_VERSION, read_marker
+from .evaluation import package_hashes
+from .harbor import accepted
+from .quality import mutation_gate, mutation_killed, patch_fingerprint
+
+class ArtifactError(ValueError):
+    pass
+
+def read_json(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 32*1024*1024:
+        raise ArtifactError("Missing or oversized evidence")
+    return json.loads(path.read_text())
+
+def safe_child(root, relative):
+    if not isinstance(relative,str) or not relative or "\\" in relative:
+        raise ArtifactError("Invalid artifact path")
+    p=Path(relative)
+    if p.is_absolute() or ".." in p.parts:
+        raise ArtifactError("Invalid artifact path")
+    child=root/p
+    for parent in [child,*child.parents]:
+        if parent==root:
+            break
+        if parent.is_symlink():
+            raise ArtifactError("Artifact symlink forbidden")
+    if not child.resolve().is_relative_to(root.resolve()):
+        raise ArtifactError("Artifact path escaped run")
+    return child
+
+def load_manifest(run):
+    m=read_json(run/"manifest.json")
+    if m.get("base_commit")!=COMMIT or m.get("repository")!=REPOSITORY:
+        raise ArtifactError("Wrong competition baseline")
+    if not isinstance(m.get("accepted"),list) or len(m["accepted"])>5:
+        raise ArtifactError("Invalid task inventory")
+    names=[r["task"] for r in m["accepted"]]
+    if len(set(names))!=len(names) or any(not re.fullmatch(r"click-task-\d{3}",n) for n in names):
+        raise ArtifactError("Invalid task identifiers")
+    return m
+
+def check_trial(folder, record, expected_agent):
+    if record.get("agent")!=expected_agent:
+        raise ArtifactError("Unexpected trial agent")
+    path=safe_child(folder,record["trial"])
+    if path.name!="result.json":
+        raise ArtifactError("Invalid trial record")
+    raw=read_json(path)
+    if raw.get("exception_info") or not isinstance(raw.get("verifier_result"),dict):
+        raise ArtifactError("Harbor trial did not finish cleanly")
+    if raw.get("agent_info",{}).get("name")!=expected_agent:
+        raise ArtifactError("Harbor agent identity mismatch")
+    reward=raw["verifier_result"].get("rewards",{}).get("reward")
+    log=safe_child(path.parent,"verifier/test-stdout.txt")
+    if not log.is_file() or log.stat().st_size>16*1024*1024:
+        raise ArtifactError("Missing verifier log")
+    observed=read_marker(log.read_text(),"CODEFORGE_HARBOR ")
+    if type(reward) not in (int,float) or not 0<=reward<=1 or reward!=record["reward"] or reward!=observed["reward"]:
+        raise ArtifactError("Reward mismatch")
+    if any(observed[k]!=record[k] for k in ("feature","regression")):
+        raise ArtifactError("Trial evidence mismatch")
+    return record
+
+def verify_task(run, record):
+    task=safe_child(run,"tasks/"+record["task"])
+    if package_hashes(task)!=record["sha256"]:
+        raise ArtifactError("Task package hash mismatch")
+    candidate=record["candidate"]
+    if not re.fullmatch(r"candidates/\d+-\d+",candidate):
+        raise ArtifactError("Invalid candidate provenance")
+    validation=record["validation_dir"]
+    if validation not in {"validation-0","validation-1"}:
+        raise ArtifactError("Invalid validation provenance")
+    folder=safe_child(run,candidate+"/"+validation)
+    # Bind the final package to the exact candidate package used during validation.
+    if package_hashes(safe_child(folder,"task"))!=record["sha256"]:
+        raise ArtifactError("Validated candidate differs from exported package")
+    nop=check_trial(folder/"nop",record["nop"],"nop")
+    oracle=check_trial(folder/"oracle",record["oracle"],"oracle")
+    repeats=record["oracle_repeats"]
+    if len(repeats)!=2 or not accepted(nop,oracle):
+        raise ArtifactError("NOP/Oracle or repeatability gate failed")
+    for i,repeat in enumerate(repeats,2):
+        if not accepted(nop,check_trial(folder/f"oracle-repeat-{i}",repeat,"oracle")):
+            raise ArtifactError("Repeatability gate failed")
+    mutations=record["mutations"]
+    if len(mutations)!=3 or not mutation_gate(mutations):
+        raise ArtifactError("Mutation gate failed")
+    reference_patch=(task/"solution/reference.patch").read_text()
+    seen={patch_fingerprint(reference_patch)}
+    original_hashes=record["sha256"]
+    for i,m in enumerate(mutations,1):
+        mutant=safe_child(folder,f"mutant-{i}")
+        variant_hashes=package_hashes(mutant)
+        expected={k:v for k,v in original_hashes.items() if k!="solution/reference.patch"}
+        if {k:v for k,v in variant_hashes.items() if k!="solution/reference.patch"}!=expected:
+            raise ArtifactError("Mutant modified tests or environment")
+        if (mutant/"solution/reference.patch").read_text()!=m["patch"]:
+            raise ArtifactError("Mutation patch mismatch")
+        fp=patch_fingerprint(m["patch"])
+        if fp!=m["fingerprint"] or fp in seen:
+            raise ArtifactError("Duplicate or invalid mutant")
+        seen.add(fp)
+        if not mutation_killed(check_trial(folder/f"mutation-trial-{i}",m["trial"],"oracle"),oracle):
+            raise ArtifactError("Mutation did not preserve regression and fail feature tests")
+    trace=record["traceability"]
+    if len(trace)!=len(record["requirements"]) or not all(r["nop_failed"] and r["oracle_passed"] for r in trace):
+        raise ArtifactError("Traceability gate failed")
+    return task
+
+def report(run):
+    m=load_manifest(run)
+    results=[]
+    for record in m["accepted"]:
+        try:
+            verify_task(run,record)
+            results.append({"taskId":record["task"],"family":record["family"],"verified":True,"issues":[]})
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            results.append({"taskId":record["task"],"family":record.get("family"),"verified":False,
+                            "issues":[str(exc)[:200]]})
+    families={r["family"] for r in results if r["verified"]}
+    verified=sum(r["verified"] for r in results)
+    ready=verified==5 and len(families)==5 and m.get("matrix_and_mutation_ready") is True
+    return {"repository":REPOSITORY,"commit":COMMIT,"harborVersion":HARBOR_VERSION,
+            "accepted":len(results),"verified":verified,"required":5,"tasks":results,
+            "fivePackageGate":ready,"submissionReady":False,
+            "remainingReview":m.get("remaining_release_checks",["Independent final submission audit"]),
+            "attempts":m.get("attempts",[]),"providerUsage":m.get("provider_usage",[])}
+
+def passport(run,task_id):
+    m=load_manifest(run)
+    rec=next((r for r in m["accepted"] if r["task"]==task_id),None)
+    if rec is None:
+        raise KeyError("Task not found")
+    verify_task(run,rec)
+    return {"repository":REPOSITORY,"commit":COMMIT,"harborVersion":HARBOR_VERSION,"model":m.get("model"),
+            "upstreamCommit":m.get("upstream_commit"),"packageVerified":True,**rec}
+
+def evidence(run,run_id):
+    m=load_manifest(run)
+    tasks=[]
+    for rec in m["accepted"]:
+        task_id=rec["task"]
+        task=safe_child(run,"tasks/"+task_id)
+        try:
+            verify_task(run,rec)
+            verified=True
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            verified=False
+        patch=(task/"solution/reference.patch").read_text() if verified else ""
+        tests=(task/"tests/test_feature.py").read_text() if verified else ""
+        test_patch="".join(difflib.unified_diff([],tests.splitlines(keepends=True),fromfile="/dev/null",tofile="b/tests/test_feature.py"))
+        checks=[{"name":name,"outcome":"pass" if verified else "error","detail":detail if verified else "Stored evidence failed integrity verification"}
+                for name,detail in (("baseline_feature","Harbor NOP 0.0; feature tests fail"),
+                ("reference_feature","Harbor Oracle 1.0"),("regression","Existing test inventory preserved"),
+                ("repeatability","Three Oracle executions"),("mutation_detection","Three distinct variants detected"))]
+        tasks.append({"id":task_id,"title":rec["title"],"family":rec["family"],"difficulty":rec["difficulty"],
+                      "requirements":rec["requirements"],"referencePatch":patch,"testPatch":test_patch,
+                      "checks":checks,"mutantsKilled":sum(x["killed"] is True for x in rec["mutations"]) if verified else 0,
+                      "mutantsTotal":len(rec["mutations"]),"repeatsPassed":3 if verified else 0,"repeatsTotal":3,
+                      "status":"accepted" if verified else "rejected"})
+    return {"schemaVersion":1,"runId":run_id,"repository":REPOSITORY,"commit":COMMIT,"tasks":tasks,
+            "benchmarks":[],"provenance":{"adapter":"click-harbor-0.25.0","model":m.get("model"),
+            "accepted":len(tasks),"attempts":len(m.get("attempts",[])),"tokensReported":m.get("tokens_reported",0),
+            "submissionReady":False}}
+
+def archive(run,task_id=None):
+    m=load_manifest(run)
+    records=m["accepted"]
+    if task_id is not None:
+        records=[r for r in records if r["task"]==task_id]
+        if not records:
+            raise KeyError("Task not found")
+    elif not report(run)["fivePackageGate"]:
+        raise ArtifactError("Five verified and distinct packages required")
+    buffer=io.BytesIO()
+    total=0
+    with zipfile.ZipFile(buffer,"w",compression=zipfile.ZIP_DEFLATED) as z:
+        for record in records:
+            task=verify_task(run,record)
+            for name in sorted(record["sha256"]):
+                path=safe_child(task,name)
+                total+=path.stat().st_size
+                if total>32*1024*1024:
+                    raise ArtifactError("Package archive exceeds 32 MiB")
+                z.write(path,record["task"]+"/"+name)
+        # Package contents only plus evidence manifest; no upstream clones or secrets.
+        if task_id is None:
+            z.writestr("verification-report.json",json.dumps(report(run),indent=2))
+    return buffer.getvalue()

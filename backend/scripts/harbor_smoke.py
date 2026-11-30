@@ -110,3 +110,65 @@ comparison=compare_generation(run)
 assert comparison["first_matrix_passed"]==0 and comparison["final_accepted"]==1
 (out/"comparison.json").write_text(json.dumps(comparison,indent=2))
 print("HARBOR_SOLVER_FIXTURE_VALIDATED correct=pass incorrect=fail comparison=0_to_1")
+
+# Exercise API delivery against actual Harbor trial outputs, never fabricated rewards.
+from fastapi.testclient import TestClient
+from codeforge.api import create_app
+from codeforge.competition import artifacts
+from codeforge.competition.factory import FAMILIES
+import io
+import time
+import zipfile
+
+class EvidenceFixtureService:
+    def execute(self,conf,ident,stage,checkpoint,root):
+        root.mkdir(parents=True)
+        output=root/"output"
+        (output/"tasks").mkdir(parents=True)
+        shutil.copytree(task,output/"tasks/click-task-001")
+        (output/"candidates").mkdir()
+        shutil.copytree(candidate,output/"candidates/1-1")
+        rec={"task":"click-task-001","title":spec.title,"family":spec.family,
+             "difficulty":spec.difficulty,"requirements":spec.requirements,
+             "candidate":"candidates/1-1","novelty_review":review,**evidence}
+        (output/"manifest.json").write_text(json.dumps({"base_commit":COMMIT,
+            "repository":REPOSITORY,"model":"fixture-only","accepted":[rec],"attempts":[],
+            "matrix_and_mutation_ready":False,"submission_ready":False}))
+        stage("repository","passed","Fixture baseline")
+        stage("validation","passed","Real Harbor fixture")
+        stage("export","failed","One fixture only, not a submission")
+        return False,artifacts.evidence(output,ident)
+
+api_root=out/"api-runs"
+with TestClient(create_app(out/"api.sqlite",competition_factory=EvidenceFixtureService,
+                           artifact_root=api_root),base_url="http://localhost:8000") as client:
+    conf={"repository":REPOSITORY,"ref":COMMIT,"count":5,"families":list(FAMILIES),
+          "maxTokens":500000,"maxSeconds":7200}
+    response=client.post("/api/v1/runs",json=conf)
+    assert response.status_code==202,response.text
+    rid=response.json()["runId"]
+    base="/api/v1/runs/"+rid
+    for _ in range(600):
+        state=client.get(base).json()
+        if state["status"] in {"failed","completed","cancelled"}:
+            break
+        time.sleep(.05)
+    assert state["status"]=="failed",state
+    response=client.get(base+"/report")
+    assert response.status_code==200,response.text
+    audit=response.json()
+    assert audit["verified"]==1 and not audit["fivePackageGate"],audit
+    response=client.get(base+"/evidence")
+    assert response.status_code==200 and response.json()["tasks"][0]["status"]=="accepted",response.text[:1000]
+    assert client.get(base+"/tasks/click-task-001/passport").json()["packageVerified"]
+    response=client.get(base+"/packages/click-task-001")
+    assert response.status_code==200,response.text[:500]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert "click-task-001/task.toml" in archive.namelist()
+        assert "click-task-001/solution/reference.patch" in archive.namelist()
+    assert client.get(base+"/packages").status_code==409
+    modified=api_root/rid/"output/tasks/click-task-001/instruction.md"
+    modified.write_text("Tampered package")
+    assert client.get(base+"/packages/click-task-001").status_code==409
+    assert client.get(base+"/report").json()["verified"]==0
+print("HARBOR_API_FIXTURE_VALIDATED report=pass passport=pass individual_zip=pass incomplete_bundle=blocked tampering=blocked")
