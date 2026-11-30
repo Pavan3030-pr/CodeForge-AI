@@ -4,9 +4,12 @@ import io
 import json
 import re
 import zipfile
+import tomllib
+import hashlib
 from pathlib import Path
-from .baseline import COMMIT, REPOSITORY, HARBOR_VERSION
-from .integrity import check_raw_trial
+from .baseline import COMMIT, REPOSITORY, HARBOR_VERSION, LICENSE, DOCKERFILE, read_marker
+from .integrity import check_raw_trial, inventory
+from .packaging import RUNNER, VERIFIER
 from .traceability import validate_trace, attach_observations
 from .evaluation import package_hashes
 from .harbor import accepted
@@ -65,10 +68,55 @@ def check_trial(folder, record, expected_agent, task):
         raise ArtifactError("Trial evidence mismatch")
     return record
 
+PACKAGE_FILES={"instruction.md","task.toml","environment/Dockerfile","solution/reference.patch",
+    "solution/solve.sh","tests/test.sh","tests/test_feature.py","tests/run_pytest.py",
+    "tests/verify.py","tests/fail_to_pass.json","tests/pass_to_pass.json","tests/baseline_skipped.json"}
+
+def verify_baseline(run):
+    """Recheck the stored native pytest baseline, independently of candidate manifests."""
+    baseline=read_json(safe_child(run,"baseline.json"))
+    if baseline.get("commit")!=COMMIT or baseline.get("repository")!=REPOSITORY:
+        raise ArtifactError("Baseline provenance mismatch")
+    log=safe_child(run,"baseline-tests.log")
+    if not log.is_file() or log.stat().st_size>16*1024*1024:
+        raise ArtifactError("Missing native baseline log")
+    observed=read_marker(log.read_text())
+    if any(baseline.get(k)!=v for k,v in observed.items()):
+        raise ArtifactError("Baseline log differs from stored inventory")
+    passed,skipped,ids=(set(observed[k]) for k in ("passed","skipped","ids"))
+    if (observed["exit"]!=0 or observed["failed"] or observed["invalid"] or observed["nonassertion"]
+        or not passed or passed & skipped or passed|skipped!=ids
+        or any(len(observed[k])!=len(set(observed[k])) for k in ("ids","passed","skipped"))):
+        raise ArtifactError("Native baseline did not pass")
+    return passed,skipped
+
+def verify_package_contract(task,record,baseline):
+    if set(record["sha256"])!=PACKAGE_FILES:
+        raise ArtifactError("Unexpected Harbor package files")
+    metadata=tomllib.loads((task/"task.toml").read_text())
+    expected={"repository":REPOSITORY,"base_commit":COMMIT,"license":LICENSE,
+              "difficulty":record["difficulty"],"family":record["family"]}
+    if metadata.get("schema_version")!="1.4" or any(metadata.get("metadata",{}).get(k)!=v for k,v in expected.items()):
+        raise ArtifactError("Task metadata differs from accepted specification")
+    if metadata.get("environment",{}).get("network_mode")!="no-network":
+        raise ArtifactError("Task network isolation policy changed")
+    instruction="# "+record["title"]+"\n\nImplement the following new Click behavior in /app. Preserve the existing test suite.\n\n"+"\n".join("- "+x for x in record["requirements"])+"\n"
+    if (task/"instruction.md").read_text()!=instruction:
+        raise ArtifactError("Task instructions differ from accepted requirements")
+    fixed={"environment/Dockerfile":DOCKERFILE,"tests/run_pytest.py":RUNNER,"tests/verify.py":VERIFIER,
+           "solution/solve.sh":"#!/bin/bash\nset -eu\ncd /app\ngit apply --check /solution/reference.patch\ngit apply /solution/reference.patch\n",
+           "tests/test.sh":"#!/bin/bash\nset -eu\ncd /app\npython /tests/verify.py\n"}
+    if any((task/k).read_text()!=v for k,v in fixed.items()):
+        raise ArtifactError("Trusted environment or verifier script changed")
+    inv=inventory(task)
+    if (inv["regression"],inv["skipped"])!=baseline:
+        raise ArtifactError("Task regression inventory differs from native baseline")
+
 def verify_task(run, record):
     task=safe_child(run,"tasks/"+record["task"])
     if package_hashes(task)!=record["sha256"]:
         raise ArtifactError("Task package hash mismatch")
+    verify_package_contract(task,record,verify_baseline(run))
     candidate=record["candidate"]
     if not re.fullmatch(r"candidates/\d+-\d+",candidate):
         raise ArtifactError("Invalid candidate provenance")
@@ -196,7 +244,14 @@ def archive(run,task_id=None):
                 total+=path.stat().st_size
                 if total>32*1024*1024:
                     raise ArtifactError("Package archive exceeds 32 MiB")
-                z.write(path,record["task"]+"/"+name)
+                data=path.read_bytes()
+                if hashlib.sha256(data).hexdigest()!=record["sha256"][name]:
+                    raise ArtifactError("Package changed during archive creation")
+                entry=zipfile.ZipInfo(record["task"]+"/"+name,date_time=(1980,1,1,0,0,0))
+                entry.compress_type=zipfile.ZIP_DEFLATED
+                entry.create_system=3
+                entry.external_attr=(0o100755 if name.endswith(".sh") else 0o100644)<<16
+                z.writestr(entry,data)
         # Package contents only plus evidence manifest; no upstream clones or secrets.
         if task_id is None:
             z.writestr("verification-report.json",json.dumps(report(run),indent=2))

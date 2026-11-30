@@ -101,3 +101,16 @@ def test_budget_cancellation_checkpoint():
     budget=Budget(1000,60,checkpoint=stop)
     with pytest.raises(RunCancelled):
         budget.seconds()
+
+def test_native_baseline_integrity(tmp_path):
+    import json
+    import pytest
+    from codeforge.competition.artifacts import verify_baseline,ArtifactError
+    record={"ids":["old","skip"],"passed":["old"],"failed":[],"skipped":["skip"],"invalid":[],"nonassertion":[],"exit":0}
+    (tmp_path/"baseline.json").write_text(json.dumps({"repository":REPOSITORY,"commit":COMMIT,**record}))
+    (tmp_path/"baseline-tests.log").write_text("CODEFORGE_PYTEST "+json.dumps(record)+"\n")
+    assert verify_baseline(tmp_path)==({"old"},{"skip"})
+    record["passed"]=[]
+    (tmp_path/"baseline-tests.log").write_text("CODEFORGE_PYTEST "+json.dumps(record)+"\n")
+    with pytest.raises(ArtifactError):
+        verify_baseline(tmp_path)

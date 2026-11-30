@@ -125,6 +125,8 @@ class EvidenceFixtureService:
         root.mkdir(parents=True)
         output=root/"output"
         (output/"tasks").mkdir(parents=True)
+        for name in ("baseline.json","baseline-tests.log"):
+            shutil.copyfile(out/"baseline"/name,output/name)
         shutil.copytree(task,output/"tasks/click-task-001")
         (output/"candidates").mkdir()
         shutil.copytree(candidate,output/"candidates/1-1")
@@ -167,8 +169,23 @@ with TestClient(create_app(out/"api.sqlite",competition_factory=EvidenceFixtureS
         assert "click-task-001/task.toml" in archive.namelist()
         assert "click-task-001/solution/reference.patch" in archive.namelist()
     assert client.get(base+"/packages").status_code==409
+    # Verify trial and trace tampering are independently rejected before package tampering.
+    manifest_path=api_root/rid/"output/manifest.json"
+    original_manifest=manifest_path.read_text()
+    changed_manifest=json.loads(original_manifest)
+    changed_manifest["accepted"][0]["traceability"][0]["tests"]=["test_feature.py::invented"]
+    manifest_path.write_text(json.dumps(changed_manifest))
+    assert client.get(base+"/packages/click-task-001").status_code==409
+    manifest_path.write_text(original_manifest)
+    baseline_path=api_root/rid/"output/baseline.json"
+    saved_baseline=baseline_path.read_text()
+    changed_baseline=json.loads(saved_baseline)
+    changed_baseline["passed"].pop()
+    baseline_path.write_text(json.dumps(changed_baseline))
+    assert client.get(base+"/packages/click-task-001").status_code==409
+    baseline_path.write_text(saved_baseline)
     modified=api_root/rid/"output/tasks/click-task-001/instruction.md"
     modified.write_text("Tampered package")
     assert client.get(base+"/packages/click-task-001").status_code==409
     assert client.get(base+"/report").json()["verified"]==0
-print("HARBOR_API_FIXTURE_VALIDATED report=pass passport=pass individual_zip=pass incomplete_bundle=blocked tampering=blocked")
+print("HARBOR_API_FIXTURE_VALIDATED report=pass passport=pass individual_zip=pass incomplete_bundle=blocked tampering=blocked trace_tampering=blocked baseline_tampering=blocked")

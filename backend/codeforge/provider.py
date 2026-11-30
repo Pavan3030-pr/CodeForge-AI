@@ -54,7 +54,8 @@ class ChatProvider:
                 payload = json.loads(res.read(1024 * 1024))
             usage = payload["usage"]
             total = usage["total_tokens"]
-            budget.charge(total)
+            if type(total) is not int or total < 0:
+                raise ProviderFailure("provider_invalid_usage")
             record = {"role": role, "model": self.model, "total_tokens": total,
                       "input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens"),
                       "cost_usd": None, "duration_ms": round((time.monotonic()-start)*1000)}
@@ -68,8 +69,9 @@ class ChatProvider:
             if type(cost) in (int,float) and 0 <= cost < float("inf"):
                 record["cost_usd"] = cost
             self.usage.append(record)
+            budget.charge(total)
             value = json.loads(payload["choices"][0]["message"]["content"])
-        except (BudgetExceeded, RunCancelled):
+        except (BudgetExceeded, RunCancelled, ProviderFailure):
             raise
         except HTTPError as exc:
             category = "provider_auth" if exc.code in (401,403) else "provider_rate_limit" if exc.code == 429 else "provider_http"

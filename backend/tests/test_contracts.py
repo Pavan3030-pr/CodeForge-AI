@@ -32,6 +32,7 @@ def test_budget_enforced():
     assert b.remaining_tokens == 400
     with pytest.raises(BudgetExceeded):
         b.charge(401)
+    assert b.used_tokens == 1001 and b.remaining_tokens == -1
 
 def test_fingerprints_stable():
     assert fingerprint({"a": 1, "b": 2}) == fingerprint({"b": 2, "a": 1})

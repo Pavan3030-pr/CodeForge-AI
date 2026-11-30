@@ -21,8 +21,11 @@ class Budget:
         return min(cap, remaining)
 
     def charge(self, tokens: int):
-        self.checkpoint()
-        if type(tokens) is not int or tokens < 0 or tokens > self.remaining_tokens:
-            raise BudgetExceeded("Model token budget exhausted or usage invalid")
+        if type(tokens) is not int or tokens < 0:
+            raise BudgetExceeded("Model usage invalid")
+        # Account for actual reported consumption even when the provider exceeds the cap.
         self.remaining_tokens -= tokens
         self.used_tokens += tokens
+        if self.remaining_tokens < 0:
+            raise BudgetExceeded("Provider exceeded remaining token budget")
+        self.seconds()
