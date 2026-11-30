@@ -1,0 +1,52 @@
+{
+  "title": "CSS hexadecimal colors for terminal style and secho",
+  "family": "Cross-module interactions",
+  "difficulty": "medium",
+  "source": "src/click/termui.py",
+  "requirements": [
+    "Extend click.style foreground and background colors to accept strict #RRGGBB hexadecimal strings, case-insensitively, emitting the same ANSI true-color sequences as equivalent RGB tuples.",
+    "Support #RGB shorthand by doubling each digit. Preserve existing foreground/background ANSI channel selection, reset behavior and existing named or numeric colors.",
+    "click.secho must accept the same color values via its existing style forwarding and strip color when color=False. Invalid hex strings must raise ValueError."
+  ],
+  "edits": [
+    [
+      "src/click/termui.py",
+      "    # bool is an int subclass: without the exclusion, True and False would",
+      "    if isinstance(color, str) and color.startswith(\"#\"):\n        digits = color[1:]\n        if len(digits) in (3, 6) and all(c in \"0123456789abcdefABCDEF\" for c in digits):\n            if len(digits) == 3:\n                digits = \"\".join(c * 2 for c in digits)\n            r, g, b = (int(digits[i:i + 2], 16) for i in (0, 2, 4))\n            return f\"{38 + offset};2;{r:d};{g:d};{b:d}\"\n\n    # bool is an int subclass: without the exclusion, True and False would"
+    ]
+  ],
+  "mutations": [
+    [
+      "src/click/termui.py",
+      "digits = \"\".join(c * 2 for c in digits)",
+      "digits = digits + digits"
+    ],
+    [
+      "src/click/termui.py",
+      "            return f\"{38 + offset};2;{r:d};{g:d};{b:d}\"\n\n    # bool",
+      "            return f\"{38 + offset};2;{b:d};{g:d};{r:d}\"\n\n    # bool"
+    ],
+    [
+      "src/click/termui.py",
+      "            return f\"{38 + offset};2;{r:d};{g:d};{b:d}\"\n\n    # bool",
+      "            return f\"38;2;{r:d};{g:d};{b:d}\"\n\n    # bool"
+    ]
+  ],
+  "tests": "import click\nimport pytest\nfrom io import StringIO\n\ndef styled(**kwargs):\n    try:\n        return click.style(\"ready\", **kwargs)\n    except ValueError:\n        assert False, \"Hex colors are not accepted\"\n\ndef test_full_hex_and_channel_order():\n    assert styled(fg=\"#12aB34\") == click.style(\"ready\", fg=(18,171,52))\n    assert styled(bg=\"#A010FF\", reset=False) == click.style(\"ready\", bg=(160,16,255), reset=False)\n\ndef test_shorthand_background_and_foreground():\n    assert styled(fg=\"#a3F\", bg=\"#09C\") == click.style(\"ready\", fg=(170,51,255), bg=(0,153,204))\n\ndef test_secho_and_invalid_color():\n    assert styled(fg=\"#123\") == click.style(\"ready\", fg=(17,34,51))\n    target = StringIO()\n    click.secho(\"ready\", fg=\"#123\", file=target, color=True)\n    assert target.getvalue() == click.style(\"ready\", fg=(17,34,51)) + \"\\n\"\n    plain = StringIO()\n    click.secho(\"ready\", bg=\"#abc\", file=plain, color=False)\n    assert plain.getvalue() == \"ready\\n\"\n    for invalid in (\"#12\", \"#ggg\", \"#12345678\", \"#12 456\"):\n        with pytest.raises(ValueError):\n            click.style(\"ready\", fg=invalid)\n",
+  "trace": [
+    [
+      "test_full_hex_and_channel_order"
+    ],
+    [
+      "test_shorthand_background_and_foreground"
+    ],
+    [
+      "test_secho_and_invalid_color"
+    ]
+  ],
+  "authoring": "assistant-authored draft; reference and tests share author; not live factory or independent evaluation",
+  "upstream_screen": {
+    "commit": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+    "method": "targeted source inspection; no matching named API found; not exhaustive"
+  }
+}

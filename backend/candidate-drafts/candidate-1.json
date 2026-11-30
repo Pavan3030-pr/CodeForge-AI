@@ -1,0 +1,62 @@
+{
+  "title": "Require timezone-aware timestamps in DateTime",
+  "family": "Business rules",
+  "difficulty": "medium",
+  "source": "src/click/types.py",
+  "requirements": [
+    "Add a keyword-only require_timezone boolean to click.DateTime, defaulting to False. When enabled and no formats are supplied, accept ISO timestamps with numeric UTC offsets or Z using both T and space separators.",
+    "When enabled, reject parsed naive timestamps, even if a caller supplies a matching naive format, with click.BadParameter. Preserve the parsed offset for valid aware strings.",
+    "Apply the same awareness requirement to already constructed datetime objects, preserving identity for aware values. Existing default DateTime behavior must remain unchanged."
+  ],
+  "edits": [
+    [
+      "src/click/types.py",
+      "    def __init__(self, formats: cabc.Sequence[str] | None = None):\n        self.formats = formats or [",
+      "    def __init__(self, formats: cabc.Sequence[str] | None = None, *, require_timezone: bool = False):\n        self.require_timezone = require_timezone\n        if require_timezone and formats is None:\n            formats = [\"%Y-%m-%dT%H:%M:%S%z\", \"%Y-%m-%d %H:%M:%S%z\"]\n        self.formats = formats or ["
+    ],
+    [
+      "src/click/types.py",
+      "        if isinstance(value, datetime):\n            return value\n\n        for format in self.formats:",
+      "        if isinstance(value, datetime):\n            if self.require_timezone and value.utcoffset() is None:\n                self.fail(\"A timezone-aware datetime is required.\", param, ctx)\n            return value\n\n        for format in self.formats:"
+    ],
+    [
+      "src/click/types.py",
+      "            if converted is not None:\n                return converted\n\n        formats_str",
+      "            if converted is not None:\n                if self.require_timezone and converted.utcoffset() is None:\n                    self.fail(\"A timezone-aware datetime is required.\", param, ctx)\n                return converted\n\n        formats_str"
+    ]
+  ],
+  "mutations": [
+    [
+      "src/click/types.py",
+      "        if require_timezone and formats is None:",
+      "        if False and formats is None:"
+    ],
+    [
+      "src/click/types.py",
+      "                if self.require_timezone and converted.utcoffset() is None:",
+      "                if False and converted.utcoffset() is None:"
+    ],
+    [
+      "src/click/types.py",
+      "            if self.require_timezone and value.utcoffset() is None:",
+      "            if False and value.utcoffset() is None:"
+    ]
+  ],
+  "tests": "import click\nimport pytest\nfrom datetime import datetime, timedelta, timezone\n\ndef aware_type(formats=None):\n    try:\n        return click.DateTime(formats, require_timezone=True)\n    except TypeError:\n        assert False, \"DateTime does not support require_timezone\"\n\ndef test_offset_default_formats():\n    kind = aware_type()\n    assert kind.convert(\"2026-05-01T08:30:00+0530\", None, None).utcoffset() == timedelta(hours=5, minutes=30)\n    assert kind.convert(\"2026-05-01 08:30:00Z\", None, None).utcoffset() == timedelta(0)\n\ndef test_custom_format_rejects_naive():\n    kind = aware_type([\"%Y-%m-%d\", \"%Y-%m-%dT%H:%M:%S%z\"])\n    with pytest.raises(click.BadParameter):\n        kind.convert(\"2026-05-01\", None, None)\n    assert kind.convert(\"2026-05-01T08:30:00-0400\", None, None).utcoffset() == timedelta(hours=-4)\n\ndef test_existing_datetime_objects():\n    kind = aware_type()\n    aware = datetime(2026, 5, 1, tzinfo=timezone.utc)\n    assert kind.convert(aware, None, None) is aware\n    with pytest.raises(click.BadParameter):\n        kind.convert(datetime(2026, 5, 1), None, None)\n    assert click.DateTime().convert(\"2026-05-01\", None, None) == datetime(2026, 5, 1)\n",
+  "trace": [
+    [
+      "test_offset_default_formats"
+    ],
+    [
+      "test_custom_format_rejects_naive"
+    ],
+    [
+      "test_existing_datetime_objects"
+    ]
+  ],
+  "authoring": "assistant-authored draft; reference and tests share author; not live factory or independent evaluation",
+  "upstream_screen": {
+    "commit": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+    "method": "targeted source inspection; no matching named API found; not exhaustive"
+  }
+}

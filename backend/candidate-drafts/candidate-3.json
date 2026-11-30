@@ -1,0 +1,57 @@
+{
+  "title": "Opt-in unambiguous long-option abbreviations",
+  "family": "Data integrity",
+  "difficulty": "hard",
+  "source": "src/click/parser.py",
+  "requirements": [
+    "Add Context setting allow_abbreviated_options=False. When True, a nonempty prefix after -- that uniquely matches a registered long-option spelling is accepted; support both attached and separate option values.",
+    "Exact option spellings must take precedence over prefixes. Ambiguous prefixes must fail with exit code 2 and identify the competing spellings, not select one silently.",
+    "The setting is opt-in for each command context. Existing strict unknown-option handling and short option processing must remain unchanged when disabled."
+  ],
+  "edits": [
+    [
+      "src/click/core.py",
+      "        show_default: bool | None = None,\n    ) -> None:\n        #: the parent context",
+      "        show_default: bool | None = None,\n        *,\n        allow_abbreviated_options: bool = False,\n    ) -> None:\n        self.allow_abbreviated_options = allow_abbreviated_options\n        #: the parent context"
+    ],
+    [
+      "src/click/parser.py",
+      "        if opt not in self._long_opt:\n            raise NoSuchOption(opt, possibilities=self._long_opt, ctx=self.ctx)",
+      "        if (opt not in self._long_opt and self.ctx is not None\n                and self.ctx.allow_abbreviated_options and opt.startswith(\"--\") and len(opt) > 2):\n            matches = sorted(name for name in self._long_opt if name.startswith(opt))\n            if len(matches) == 1:\n                opt = matches[0]\n            elif len(matches) > 1:\n                raise BadOptionUsage(opt, \"Ambiguous option \" + opt + \": \" + \", \".join(matches), ctx=self.ctx)\n        if opt not in self._long_opt:\n            raise NoSuchOption(opt, possibilities=self._long_opt, ctx=self.ctx)"
+    ]
+  ],
+  "mutations": [
+    [
+      "src/click/parser.py",
+      "            if len(matches) == 1:\n                opt = matches[0]",
+      "            if len(matches) >= 1:\n                opt = matches[0]"
+    ],
+    [
+      "src/click/parser.py",
+      "                opt = matches[0]\n            elif",
+      "                opt = matches[0]\n                explicit_value = None\n            elif"
+    ],
+    [
+      "src/click/parser.py",
+      "        if (opt not in self._long_opt and self.ctx is not None",
+      "        if (self.ctx is not None"
+    ]
+  ],
+  "tests": "import click\nfrom click.testing import CliRunner\n\ndef make_command(enabled):\n    @click.command(context_settings={\"allow_abbreviated_options\": enabled} if enabled else {})\n    @click.option(\"--out\", is_flag=True)\n    @click.option(\"--output\")\n    @click.option(\"--outline\", is_flag=True)\n    @click.option(\"-v\", is_flag=True)\n    def cmd(out, output, outline, v):\n        click.echo(f\"{out}:{output}:{outline}:{v}\")\n    return cmd\n\ndef test_unique_abbreviation_values():\n    runner = CliRunner()\n    cmd = make_command(True)\n    result = runner.invoke(cmd, [\"--outp=report\"])\n    assert result.exit_code == 0 and result.output.strip() == \"False:report:False:False\"\n    result = runner.invoke(cmd, [\"--outp\", \"second\"])\n    assert result.exit_code == 0 and \"second\" in result.output\n\ndef test_exact_and_ambiguous():\n    runner = CliRunner()\n    cmd = make_command(True)\n    result = runner.invoke(cmd, [\"--out\"])\n    assert result.exit_code == 0 and result.output.startswith(\"True:\")\n    result = runner.invoke(cmd, [\"--ou\"])\n    assert result.exit_code == 2 and \"Ambiguous option\" in result.output\n    assert \"--output\" in result.output and \"--outline\" in result.output\n\ndef test_opt_in_and_short_option():\n    runner = CliRunner()\n    result = runner.invoke(make_command(True), [\"--outl\", \"-v\"])\n    assert result.exit_code == 0 and result.output.strip() == \"False:None:True:True\"\n    result = runner.invoke(make_command(False), [\"--outl\"])\n    assert result.exit_code == 2\n",
+  "trace": [
+    [
+      "test_unique_abbreviation_values"
+    ],
+    [
+      "test_exact_and_ambiguous"
+    ],
+    [
+      "test_opt_in_and_short_option"
+    ]
+  ],
+  "authoring": "assistant-authored draft; reference and tests share author; not live factory or independent evaluation",
+  "upstream_screen": {
+    "commit": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+    "method": "targeted source inspection; no matching named API found; not exhaustive"
+  }
+}

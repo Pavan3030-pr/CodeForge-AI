@@ -1,0 +1,52 @@
+{
+  "title": "Scoped temporary Context parameter overrides",
+  "family": "State transitions",
+  "difficulty": "medium",
+  "source": "src/click/core.py",
+  "requirements": [
+    "Add Context.temporary_params(**overrides) as a context manager yielding the same Context instance. Apply the provided overrides to its existing params dictionary in place, including new keys.",
+    "Restore previous values and remove keys introduced by the scope on exit, preserving unrelated keys and dictionary identity.",
+    "Nested scopes must restore the immediately preceding values, and exceptions must propagate after restoration."
+  ],
+  "edits": [
+    [
+      "src/click/core.py",
+      "    @property\n    def meta(self) -> dict[str, t.Any]:",
+      "    @contextmanager\n    def temporary_params(self, **overrides: t.Any) -> cabc.Generator[Context]:\n        \"\"\"Temporarily override parsed parameters without replacing the mapping.\"\"\"\n        previous = {key: self.params[key] for key in overrides if key in self.params}\n        self.params.update(overrides)\n        try:\n            yield self\n        finally:\n            for key in overrides:\n                if key in previous:\n                    self.params[key] = previous[key]\n                else:\n                    self.params.pop(key, None)\n\n    @property\n    def meta(self) -> dict[str, t.Any]:"
+    ]
+  ],
+  "mutations": [
+    [
+      "src/click/core.py",
+      "        self.params.update(overrides)",
+      "        self.params.update(previous)"
+    ],
+    [
+      "src/click/core.py",
+      "                    self.params.pop(key, None)",
+      "                    pass"
+    ],
+    [
+      "src/click/core.py",
+      "                    self.params[key] = previous[key]",
+      "                    self.params[key] = overrides[key]"
+    ]
+  ],
+  "tests": "import click\nimport pytest\n\ndef test_apply_in_place():\n    ctx = click.Context(click.Command(\"demo\"))\n    ctx.params[\"mode\"] = \"old\"\n    original = ctx.params\n    assert hasattr(ctx, \"temporary_params\")\n    with ctx.temporary_params(mode=\"new\", count=2) as active:\n        assert active is ctx\n        assert ctx.params is original\n        assert original == {\"mode\": \"new\", \"count\": 2}\n\ndef test_restore_only_affected_keys():\n    ctx = click.Context(click.Command(\"demo\"))\n    ctx.params.update(mode=None, other=1)\n    original = ctx.params\n    assert hasattr(ctx, \"temporary_params\")\n    with ctx.temporary_params(mode=\"new\", count=2):\n        ctx.params[\"other\"] = 3\n    assert ctx.params is original\n    assert ctx.params == {\"mode\": None, \"other\": 3}\n\ndef test_nested_exception_restoration():\n    ctx = click.Context(click.Command(\"demo\"))\n    ctx.params[\"mode\"] = \"base\"\n    assert hasattr(ctx, \"temporary_params\")\n    with ctx.temporary_params(mode=\"outer\"):\n        with pytest.raises(RuntimeError):\n            with ctx.temporary_params(mode=\"inner\", temp=True):\n                assert ctx.params[\"mode\"] == \"inner\"\n                raise RuntimeError(\"abort\")\n        assert ctx.params == {\"mode\": \"outer\"}\n    assert ctx.params == {\"mode\": \"base\"}\n",
+  "trace": [
+    [
+      "test_apply_in_place"
+    ],
+    [
+      "test_restore_only_affected_keys"
+    ],
+    [
+      "test_nested_exception_restoration"
+    ]
+  ],
+  "authoring": "assistant-authored draft; reference and tests share author; not live factory or independent evaluation",
+  "upstream_screen": {
+    "commit": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+    "method": "targeted source inspection; no matching named API found; not exhaustive"
+  }
+}

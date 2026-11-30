@@ -1,0 +1,57 @@
+{
+  "title": "Width-limited filename display",
+  "family": "Data processing",
+  "difficulty": "easy",
+  "source": "src/click/utils.py",
+  "requirements": [
+    "Add a keyword-only max_length=None to click.format_filename. When set to an integer at least 2, limit output to that many Unicode code points, replacing the omitted leading characters with a single Unicode ellipsis (U+2026).",
+    "Apply the existing shorten and decoding behavior before truncation. Preserve the trailing filename characters and return unmodified decoded text when it fits the limit.",
+    "Reject max_length below 2 with ValueError and retain existing unlimited behavior when max_length is None."
+  ],
+  "edits": [
+    [
+      "src/click/utils.py",
+      "    shorten: bool = False,\n) -> str:\n    \"\"\"Format a filename",
+      "    shorten: bool = False,\n    *,\n    max_length: int | None = None,\n) -> str:\n    \"\"\"Format a filename"
+    ],
+    [
+      "src/click/utils.py",
+      "    return filename\n\n\ndef get_app_dir",
+      "    if max_length is not None:\n        if max_length < 2:\n            raise ValueError(\"max_length must be at least 2\")\n        if len(filename) > max_length:\n            return \"…\" + filename[-(max_length - 1):]\n    return filename\n\n\ndef get_app_dir"
+    ]
+  ],
+  "mutations": [
+    [
+      "src/click/utils.py",
+      "return \"…\" + filename[-(max_length - 1):]",
+      "return \"…\" + filename[:max_length - 1]"
+    ],
+    [
+      "src/click/utils.py",
+      "return \"…\" + filename[-(max_length - 1):]",
+      "return \"…\" + filename[-max_length:]"
+    ],
+    [
+      "src/click/utils.py",
+      "    if shorten:\n        filename = os.path.basename(filename)",
+      "    if shorten and max_length is None:\n        filename = os.path.basename(filename)"
+    ]
+  ],
+  "tests": "import click\nimport pytest\n\ndef format_limited(name, width, shorten=False):\n    try:\n        return click.format_filename(name, shorten=shorten, max_length=width)\n    except TypeError:\n        assert False, \"format_filename does not support max_length\"\n\ndef test_tail_and_unicode_width():\n    assert format_limited(\"report-αβ.txt\", 6) == \"…β.txt\"\n    assert format_limited(\"abcdef\", 2) == \"…f\"\n\ndef test_shortening_and_decoding_precede_limit():\n    assert format_limited(\"/parent/sub/a.txt\", 8, shorten=True) == \"a.txt\"\n    assert format_limited(b\"long-\\xff.txt\", 6) == \"…�.txt\"\n    assert format_limited(\"abc\", 3) == \"abc\"\n\ndef test_validation_and_default():\n    assert format_limited(\"file\", 4) == \"file\"\n    with pytest.raises(ValueError):\n        format_limited(\"file\", 1)\n    assert click.format_filename(\"original-long-name\") == \"original-long-name\"\n",
+  "trace": [
+    [
+      "test_tail_and_unicode_width"
+    ],
+    [
+      "test_shortening_and_decoding_precede_limit"
+    ],
+    [
+      "test_validation_and_default"
+    ]
+  ],
+  "authoring": "assistant-authored draft; reference and tests share author; not live factory or independent evaluation",
+  "upstream_screen": {
+    "commit": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+    "method": "targeted source inspection; no matching named API found; not exhaustive"
+  }
+}
