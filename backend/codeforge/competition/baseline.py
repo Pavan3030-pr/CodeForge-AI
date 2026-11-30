@@ -78,7 +78,7 @@ def run_baseline(root: Path, out: Path):
                       "--mount",f"type=bind,source={script.resolve()},target=/runner.py,readonly",
                       IMAGE,"python","/runner.py","tests"], timeout=300,log=out/"baseline-tests.log")
     record = read_marker(result.stdout)
-    if result.returncode or record["exit"] != 0 or not record["ids"] or record["failed"] or record["invalid"]:
+    if result.returncode or record["exit"] != 0 or not record["ids"] or record["failed"] or record["invalid"] or not record["passed"] or set(record["passed"]) | set(record["skipped"]) != set(record["ids"]):
         raise RuntimeError("Pinned baseline did not pass its native pytest suite")
     (out/"baseline.json").write_text(json.dumps({"commit":COMMIT,"repository":REPOSITORY,**record},indent=2))
-    return record["ids"]
+    return record

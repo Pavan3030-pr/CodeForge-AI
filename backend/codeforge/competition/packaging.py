@@ -3,7 +3,6 @@ import ast
 import hashlib
 import json
 import re
-import shutil
 from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, LICENSE, DOCKERFILE, checked, verify_clone
 
@@ -17,6 +16,7 @@ class Capture:
         self.passed = set()
         self.failed = set()
         self.invalid = set()
+        self.skipped = set()
 
     def pytest_collection_finish(self, session):
         self.ids = [x.nodeid for x in session.items]
@@ -26,14 +26,16 @@ class Capture:
             self.passed.add(report.nodeid)
         elif report.when == "call" and report.failed and not hasattr(report, "wasxfail"):
             self.failed.add(report.nodeid)
-        elif report.failed or report.skipped or hasattr(report, "wasxfail"):
+        elif report.skipped:
+            self.skipped.add(report.nodeid)
+        elif report.failed or hasattr(report, "wasxfail"):
             self.invalid.add(report.nodeid)
 
 capture = Capture()
 code = pytest.main(["-q", "--tb=short", *sys.argv[1:]], plugins=[capture])
 print("CODEFORGE_PYTEST " + json.dumps({
     "exit": int(code), "ids": capture.ids, "passed": sorted(capture.passed),
-    "failed": sorted(capture.failed), "invalid": sorted(capture.invalid)}), flush=True)
+    "failed": sorted(capture.failed), "skipped": sorted(capture.skipped), "invalid": sorted(capture.invalid)}), flush=True)
 sys.exit(int(code))
 '''
 
@@ -52,8 +54,12 @@ def execute(name, target):
         raise RuntimeError("Missing pytest execution record")
     rec = records[0]
     expected = json.loads(Path("/tests/" + name + ".json").read_text())
+    skipped = json.loads(Path("/tests/baseline_skipped.json").read_text()) if name == "pass_to_pass" else []
+    if name == "fail_to_pass":
+        for key in ("ids","passed","failed","skipped","invalid"):
+            rec[key] = ["test_feature.py::" + x.split("::",1)[-1] for x in rec[key]]
     if (p.returncode != rec["exit"] or rec["exit"] not in (0,1) or
-        set(rec["ids"]) != set(expected) or rec["invalid"] or
+        set(rec["ids"]) != set(expected) | set(skipped) or rec["invalid"] or set(rec["skipped"]) != set(skipped) or
         set(rec["passed"]) & set(rec["failed"]) or
         set(rec["passed"]) | set(rec["failed"]) != set(expected)):
         raise RuntimeError("Collection, execution or infrastructure failure")
@@ -77,7 +83,7 @@ def feature_ids(code: str):
     if any(n.decorator_list or n.args.args or n.args.kwonlyargs or n.args.vararg or n.args.kwarg
            for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")):
         raise ValueError("Feature tests must be plain no-argument functions")
-    return ["/tests/test_feature.py::" + name for name in names]
+    return ["test_feature.py::" + name for name in names]
 
 def validate_patch(root: Path, patch: str):
     verify_clone(root)
@@ -101,7 +107,9 @@ def validate_patch(root: Path, patch: str):
             raise ValueError("Patch headers and applied paths differ")
         checked(["git","apply","--check",str(p)],cwd=root)
 
-def write_task(root:Path, target:Path, spec:dict, patch:str, tests:str, regression_ids:list[str]):
+def write_task(root:Path, target:Path, spec:dict, patch:str, tests:str, baseline:dict):
+    regression_ids=baseline["passed"]
+    skipped=baseline["skipped"]
     validate_patch(root,patch)
     ids=feature_ids(tests)
     if not regression_ids or len(set(regression_ids)) != len(regression_ids):
@@ -146,6 +154,7 @@ network_mode = "no-network"
     (target/"tests/verify.py").write_text(VERIFIER)
     (target/"tests/fail_to_pass.json").write_text(json.dumps(ids,indent=2))
     (target/"tests/pass_to_pass.json").write_text(json.dumps(regression_ids,indent=2))
+    (target/"tests/baseline_skipped.json").write_text(json.dumps(skipped,indent=2))
     for p in (target/"solution/solve.sh",target/"tests/test.sh"):
         p.chmod(0o755)
     return {p.relative_to(target).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(target.rglob("*")) if p.is_file()}

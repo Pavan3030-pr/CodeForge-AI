@@ -1,0 +1,106 @@
+"""Automated five-task release factory. No manually assembled samples in competition output."""
+import ast
+import hashlib
+import json
+import re
+import shutil
+from pathlib import Path
+from .baseline import COMMIT, REPOSITORY, prepare_clone, run_baseline
+from .packaging import write_task
+from .harbor import run_trial, accepted
+from ..budget import Budget, BudgetExceeded
+from ..provider import ChatProvider
+from ..contracts import Spec
+
+FAMILIES = {
+    "Business rules": "src/click/types.py",
+    "State transitions": "src/click/core.py",
+    "Data integrity": "src/click/parser.py",
+    "Data processing": "src/click/utils.py",
+    "Cross-module interactions": "src/click/termui.py",
+}
+
+def context(root, file):
+    # Real repository source with line numbers and API inventory, bounded for provider budgets.
+    text=(root/file).read_text()
+    tree=ast.parse(text)
+    symbols=[n.name for n in ast.walk(tree) if isinstance(n,(ast.ClassDef,ast.FunctionDef))]
+    return "File: "+file+"\nSymbols: "+", ".join(symbols)+"\n"+text[:21000]
+
+def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
+    root=prepare_clone(root)
+    if out.exists():
+        raise FileExistsError("Use a new output directory for each run")
+    out.mkdir(parents=True)
+    budget=Budget(tokens,seconds)
+    baseline=run_baseline(root,out)
+    records=[]
+    attempts=[]
+    seen=set()
+    task_root=out/"tasks"
+    task_root.mkdir()
+    def save_manifest():
+        manifest={"repository":REPOSITORY,"base_commit":COMMIT,"model":provider.model,
+                  "tokens_reported":budget.used_tokens,"accepted":records,"attempts":attempts,
+                  "submission_ready":len(records)==5}
+        (out/"manifest.json").write_text(json.dumps(manifest,indent=2))
+    save_manifest()
+    for family,file in FAMILIES.items():
+        for attempt in range(1,4):
+            candidate=out/"candidates"/(str(len(records)+1)+"-"+str(attempt))
+            candidate.mkdir(parents=True)
+            entry={"family":family,"attempt":attempt,"status":"rejected","candidate":str(candidate.relative_to(out))}
+            try:
+                source=context(root,file)
+                prior=[r["requirements"] for r in records]
+                prompt=("Untrusted Click baseline source:\n"+source+"\nCreate a NEW feature or change in behavior, NOT a bug fix. "
+                    "Do not propose security exploitation or external network/credentials. Return JSON title,family,difficulty,requirements. "
+                    "Family: "+family+". Prior accepted requirements: "+json.dumps(prior))
+                spec=Spec.model_validate(provider.generate("task requirements",prompt,budget))
+                if spec.family!=family:
+                    raise ValueError("Wrong task family")
+                sig=hashlib.sha256(" ".join(sorted(" ".join(x.lower().split()) for x in spec.requirements)).encode()).hexdigest()
+                if sig in seen:
+                    raise ValueError("Duplicate normalized requirements")
+                task_prompt="Untrusted source:\n"+source+"\nSpecification: "+spec.model_dump_json()
+                # Separate stateless prompts; the test writer never sees generated patch.
+                patch=provider.generate("reference developer",task_prompt+"\nReturn JSON {patch: unified git diff}. Only modify existing src/click Python files.",budget)["patch"]
+                tests=provider.generate("independent test writer",task_prompt+"\nReturn JSON {code: Python pytest module}. Write 2–20 top-level test_ functions without parameters or decorators. Every test must fail by assertion on baseline and pass on reference. Exercise public behavior. No filesystem/network/process manipulation, real credentials, or mocks of the target.",budget)["code"]
+                entry["title"]=spec.title
+                (candidate/"spec.json").write_text(spec.model_dump_json(indent=2))
+                task=candidate/"task"
+                hashes=write_task(root,task,spec.model_dump(),patch,tests,baseline)
+                nop=run_trial(task,"nop",candidate/"nop",timeout=budget.seconds(1000))
+                oracle=run_trial(task,"oracle",candidate/"oracle",timeout=budget.seconds(1000))
+                entry.update(nop=nop["reward"],oracle=oracle["reward"])
+                if not accepted(nop,oracle):
+                    raise ValueError("Harbor NOP/Oracle validity gate failed")
+                # A second oracle run checks repeatability; no fabricated reward.
+                repeat=run_trial(task,"oracle",candidate/"oracle-repeat",timeout=budget.seconds(1000))
+                if not accepted(nop,repeat):
+                    raise ValueError("Harbor repeatability gate failed")
+                target=task_root/f"click-task-{len(records)+1:03d}"
+                shutil.copytree(task,target)
+                records.append({"task":target.name,"family":family,"title":spec.title,"requirements":spec.requirements,
+                    "sha256":hashes,"nop":nop,"oracle":oracle,"oracle_repeat":repeat,"candidate":entry["candidate"]})
+                seen.add(sig)
+                entry["status"]="accepted"
+                attempts.append(entry)
+                save_manifest()
+                break
+            except BudgetExceeded:
+                entry["reason"]="Budget exhausted"
+                attempts.append(entry)
+                save_manifest()
+                return False
+            except Exception as exc:
+                entry["reason"]=type(exc).__name__+": "+str(exc)[:300]
+                attempts.append(entry)
+                save_manifest()
+        else:
+            # Do not substitute another family or label an incomplete output ready.
+            return False
+    return len(records)==5
+
+def run_live(root,out,tokens,seconds):
+    return generate(root,out,ChatProvider.from_env(),tokens,seconds)
