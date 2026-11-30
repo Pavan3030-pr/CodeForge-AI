@@ -191,3 +191,71 @@ def test_process_success_retains_output(tmp_path):
 def test_process_timeout_before_first_poll(tmp_path):
     with pytest.raises(subprocess.TimeoutExpired):
         proc.execute([sys.executable,"-c","pass"],cwd=tmp_path,env=os.environ,timeout=0)
+
+def test_baseline_successful_clone_and_native_inventory(tmp_path,monkeypatch):
+    calls=[]
+    def checked(args,**kwargs):
+        calls.append(args)
+        if "get-url" in args: return b.REPOSITORY
+        if "rev-parse" in args: return b.COMMIT
+        return ""
+    monkeypatch.setattr(b,"checked",checked)
+    root=b.prepare_clone(tmp_path/"click",Budget(10000,60))
+    assert root==tmp_path/"click" and root.is_dir()
+    assert any("fetch" in call and b.COMMIT in call for call in calls)
+    observed,_=observation()
+    rec=observed["regression"]
+    monkeypatch.setattr(b,"command",lambda *a,**kw:subprocess.CompletedProcess([],0,
+        "CODEFORGE_PYTEST "+json.dumps(rec),""))
+    assert b.run_baseline(root,tmp_path/"out")==rec
+    assert json.loads((tmp_path/"out/baseline.json").read_text())["commit"]==b.COMMIT
+
+def test_checked_returns_trimmed_stdout():
+    assert b.checked([sys.executable,"-c","print(' value ')"])=="value"
+
+def test_harbor_reads_successful_serialized_trial(raw_trial,tmp_path,monkeypatch):
+    import shutil
+    task,trial,log,raw,observed=raw_trial
+    out=tmp_path/"harbor"
+    monkeypatch.setattr(h,"version",lambda n:b.HARBOR_VERSION)
+    monkeypatch.setattr(h,"cleanup_trial",lambda *args:None)
+    def command(*args,**kwargs):
+        shutil.copytree(trial.parent,out/"job/trial")
+        return subprocess.CompletedProcess([],0,"","")
+    monkeypatch.setattr(h,"command",command)
+    result=h.run_trial(task,"oracle",out)
+    assert result["reward"]==.5 and result["trial_id"]==raw["id"]
+    assert result["feature"]==observed["feature"]
+
+def test_feature_count_bound():
+    with pytest.raises(ValueError,match="2–20 distinct"):
+        pack.feature_ids("def test_a():\n    assert True\n")
+
+def test_actual_git_patch_keeps_original_worktree_clean(tmp_path,monkeypatch):
+    root=tmp_path/"repo"
+    src=root/"src/click/a.py"
+    src.parent.mkdir(parents=True)
+    src.write_text("x = 1\n")
+    monkeypatch.setattr(pack,"verify_clone",lambda p:p)
+    patch="diff --git a/src/click/a.py b/src/click/a.py\n--- a/src/click/a.py\n+++ b/src/click/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+    pack.validate_patch(root,patch)
+    assert src.read_text()=="x = 1\n"
+    bad=patch.replace("+x = 2","+import subprocess")
+    with pytest.raises(ValueError,match="sensitive"):
+        pack.validate_patch(root,bad)
+
+def test_successful_strength_and_matrix(tmp_path,monkeypatch):
+    def run(task,agent,out,timeout):
+        if "mutation-trial" in out.name: return trial(.5)
+        return trial(0 if agent=="nop" else 1)
+    monkeypatch.setattr(v,"run_trial",run)
+    monkeypatch.setattr(v,"write_task",lambda *args:None)
+    budget=Budget(10000,60)
+    events=[]
+    nop,oracle=v.validate_matrix(tmp_path,tmp_path,budget,lambda *args:events.append(args))
+    repeats,mutants=v.validate_strength(tmp_path,tmp_path,{},"+ref","tests",{},nop,oracle,
+        ["+a","+b","+c"],tmp_path,budget,lambda *args:events.append(args))
+    assert len(repeats)==2 and all(x["reward"]==1 for x in repeats)
+    assert len(mutants)==3 and all(x["killed"] for x in mutants)
+    assert json.loads((tmp_path/"mutation-evidence.json").read_text())==mutants
+    assert len(events)==8

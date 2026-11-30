@@ -218,3 +218,73 @@ def test_evidence_view_rejects_modified_package(tmp_path,verified_package):
     view=a.evidence(tmp_path,"run")["tasks"][0]
     assert view["status"]=="rejected" and view["referencePatch"]==""
     assert all(x["outcome"]=="error" for x in view["checks"])
+
+def test_artifact_resolved_path_escape(tmp_path,monkeypatch):
+    # Simulate a directory being replaced between the symlink and resolve checks.
+    from pathlib import Path
+    original=Path.resolve
+    child=tmp_path/"child"
+    def resolve(path,*args,**kwargs):
+        return tmp_path.parent/"elsewhere" if path==child else original(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"resolve",resolve)
+    with pytest.raises(a.ArtifactError,match="escaped run"):
+        a.safe_child(tmp_path,"child")
+
+def rewrite_trial(folder,rec,reward=None,ident=None):
+    from codeforge.competition.integrity import trial_digest
+    path=folder/rec["trial"]
+    raw=json.loads(path.read_text())
+    logs=path.parent/"verifier"
+    observed=json.loads((logs/"codeforge-evidence.json").read_text())
+    if reward is not None:
+        ids=observed["feature"]["ids"]
+        n=int(len(ids)*reward)
+        observed["feature"].update(passed=ids[:n],failed=ids[n:],exit=int(n!=len(ids)))
+        observed["reward"]=reward
+        raw["verifier_result"]["rewards"]["reward"]=reward
+        rec.update(observed)
+    if ident is not None:
+        raw["id"]=ident
+        rec["trial_id"]=ident
+    path.write_text(json.dumps(raw))
+    (logs/"codeforge-evidence.json").write_text(json.dumps(observed))
+    (logs/"test-stdout.txt").write_text("CODEFORGE_HARBOR "+json.dumps(observed)+"\n")
+    (logs/"reward.txt").write_text(str(observed["reward"]))
+    rec["evidence_sha256"]=trial_digest(path)
+
+@pytest.mark.parametrize("mode,reason",[
+    ("repeat","Repeatability gate"),("survivor","Mutation did not preserve"),("duplicate_id","Duplicate trial identity")])
+def test_consistent_but_unacceptable_trial(tmp_path,verified_package,mode,reason):
+    record,package,candidate=verified_package
+    if mode=="repeat":
+        rewrite_trial(candidate/"oracle-repeat-2",record["oracle_repeats"][0],reward=.5)
+    elif mode=="survivor":
+        rewrite_trial(candidate/"mutation-trial-1",record["mutations"][0]["trial"],reward=1)
+    else:
+        rewrite_trial(candidate/"oracle-repeat-2",record["oracle_repeats"][0],ident=record["oracle"]["trial_id"])
+    manifest(tmp_path,[record])
+    with pytest.raises(a.ArtifactError,match=reason):
+        a.verify_task(tmp_path,record)
+    assert a.report(tmp_path)["verified"]==0
+
+def test_full_archive_rejects_partial_set(tmp_path,verified_package):
+    with pytest.raises(a.ArtifactError,match="Five verified"):
+        a.archive(tmp_path)
+
+def test_recovery_reverifies_entire_checkpoint(tmp_path,verified_package):
+    from codeforge.competition.recovery import restore_verified
+    import shutil
+    previous=tmp_path
+    record,package,candidate=verified_package
+    m=json.loads((previous/"manifest.json").read_text())
+    m["upstream_commit"]="a"*40
+    (previous/"manifest.json").write_text(json.dumps(m))
+    out=tmp_path/"recovered"
+    (out/"tasks").mkdir(parents=True)
+    for name in ("baseline.json","baseline-tests.log"):
+        shutil.copyfile(previous/name,out/name)
+    baseline=json.loads((out/"baseline.json").read_text())
+    restored,provenance=restore_verified(previous,out,baseline,"a"*40,lambda:None)
+    assert restored==[record]
+    assert provenance["reusedTasks"]==[record["task"]]
+    assert a.verify_task(out,restored[0])==out/"tasks"/record["task"]

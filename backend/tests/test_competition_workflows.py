@@ -399,3 +399,58 @@ def test_invalid_solver_configs(monkeypatch,value):
     monkeypatch.setenv("CODEFORGE_SOLVER_MODELS",json.dumps(value))
     with pytest.raises(ValueError):
         e.models_from_env()
+
+@pytest.mark.parametrize("reward",[0.5,1.0])
+def test_solver_patch_is_applied_only_to_copy(tmp_path,monkeypatch,reward):
+    task=tmp_path/"task"
+    (task/"solution").mkdir(parents=True)
+    (task/"instruction.md").write_text("Public requirement")
+    (task/"solution/reference.patch").write_text("PRIVATE_REFERENCE")
+    class Solver:
+        model="fixture"
+        usage=[]
+        def generate(self,role,prompt,budget):
+            assert "PRIVATE_REFERENCE" not in prompt
+            return {"patch":"SOLVER_PATCH"}
+    monkeypatch.setattr(e,"validate_patch",lambda root,patch:None)
+    def run(variant,agent,out,timeout):
+        assert agent=="oracle"
+        assert (variant/"solution/reference.patch").read_text()=="SOLVER_PATCH"
+        return {"reward":reward,"regression":{"failed":[]},"feature":{"failed":[] if reward==1 else ["a"]}}
+    monkeypatch.setattr(e,"run_trial",run)
+    rec=e.evaluate_one(tmp_path,task,Solver(),"solver",tmp_path/"result",[],10000,60,1)
+    assert rec["reward"]==reward and rec["outcome"]==("pass" if reward==1 else "fail")
+    assert (task/"solution/reference.patch").read_text()=="PRIVATE_REFERENCE"
+
+def test_live_benchmark_revalidates_artifacts(tmp_path,monkeypatch):
+    from codeforge.competition import artifacts
+    run,task,data=benchmark_input(tmp_path)
+    records=[]
+    for n in range(1,6):
+        directory=run/"tasks"/f"click-task-{n:03d}"
+        directory.mkdir(exist_ok=True)
+        (directory/"instruction.md").write_text(f"task {n}")
+        records.append({"task":directory.name,"sha256":e.package_hashes(directory)})
+    data.update(accepted=records,matrix_and_mutation_ready=True)
+    (run/"manifest.json").write_text(json.dumps(data))
+    monkeypatch.setattr(e,"verify_clone",lambda p:p)
+    calls=[]
+    def verify(run,record):
+        calls.append(record["task"])
+        raise ValueError("Unverified task")
+    monkeypatch.setattr(artifacts,"verify_task",verify)
+    with pytest.raises(ValueError,match="Unverified task"):
+        e.benchmark(tmp_path,run,tmp_path/"out",{"a":Generator()})
+    assert calls==["click-task-001"]
+
+def test_comparison_reads_matrix_and_rejects_escape(tmp_path):
+    candidate=tmp_path/"candidates/1-1/validation-0"
+    candidate.mkdir(parents=True)
+    ids=["a","b"]
+    (candidate/"matrix.json").write_text(json.dumps({"nop":trial(0,[],ids),"oracle":trial(1,ids,[])}))
+    path=tmp_path/"manifest.json"
+    path.write_text(json.dumps({"attempts":[{"candidate":"candidates/1-1","status":"accepted"}]}))
+    assert e.compare_generation(tmp_path)["first_matrix_passed"]==1
+    path.write_text(json.dumps({"attempts":[{"candidate":"../outside","status":"accepted"}]}))
+    with pytest.raises(ValueError,match="Invalid candidate"):
+        e.compare_generation(tmp_path)
