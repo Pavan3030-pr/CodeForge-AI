@@ -1,0 +1,133 @@
+name: Live competition evidence
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_paid_execution:
+        description: 'Authorize live model requests (provider charges may apply)'
+        type: boolean
+        default: false
+        required: true
+      generation_tokens:
+        description: 'Generation token cap'
+        type: number
+        default: 500000
+        required: true
+      solver_tokens:
+        description: 'Token cap per solver attempt'
+        type: number
+        default: 30000
+        required: true
+      review_tokens:
+        description: 'Independent reviewer token cap'
+        type: number
+        default: 100000
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: live-competition-evidence
+  cancel-in-progress: false
+jobs:
+  evidence:
+    if: inputs.confirm_paid_execution && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate authorized configuration
+        env:
+          GENERATION_TOKENS: ${{ inputs.generation_tokens }}
+          SOLVER_TOKENS: ${{ inputs.solver_tokens }}
+          REVIEW_TOKENS: ${{ inputs.review_tokens }}
+          CODEFORGE_AI_ENDPOINT: ${{ vars.CODEFORGE_AI_ENDPOINT }}
+          CODEFORGE_AI_MODEL: ${{ vars.CODEFORGE_AI_MODEL }}
+          CODEFORGE_AI_KEY: ${{ secrets.CODEFORGE_AI_KEY }}
+          REVIEW_ENDPOINT: ${{ vars.CODEFORGE_REVIEW_ENDPOINT }}
+          REVIEW_MODEL: ${{ vars.CODEFORGE_REVIEW_MODEL }}
+          REVIEW_KEY: ${{ secrets.CODEFORGE_REVIEW_KEY }}
+          CODEFORGE_SOLVER_MODELS: ${{ vars.CODEFORGE_SOLVER_MODELS }}
+          CODEFORGE_SOLVER_KEY_A: ${{ secrets.CODEFORGE_SOLVER_KEY_A }}
+          CODEFORGE_SOLVER_KEY_B: ${{ secrets.CODEFORGE_SOLVER_KEY_B }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from urllib.parse import urlsplit
+          for name in ("GENERATION_TOKENS","SOLVER_TOKENS","REVIEW_TOKENS"):
+              if not 1000 <= int(os.environ[name]) <= 500000:
+                  raise SystemExit("Invalid token cap")
+          for name in ("CODEFORGE_AI_ENDPOINT","CODEFORGE_AI_MODEL","CODEFORGE_AI_KEY","REVIEW_ENDPOINT","REVIEW_MODEL","REVIEW_KEY"):
+              if not os.environ.get(name):
+                  raise SystemExit("Missing authorized configuration: "+name)
+          if os.environ["CODEFORGE_AI_MODEL"].strip().casefold() == os.environ["REVIEW_MODEL"].strip().casefold():
+              raise SystemExit("Reviewer model must differ from generator")
+          for name in ("CODEFORGE_AI_ENDPOINT","REVIEW_ENDPOINT"):
+              url=urlsplit(os.environ[name])
+              if url.scheme!="https" or not url.hostname or url.username or url.password or url.fragment:
+                  raise SystemExit("Invalid HTTPS endpoint")
+          models=json.loads(os.environ.get("CODEFORGE_SOLVER_MODELS") or "[]")
+          if not isinstance(models,list) or len(models)!=2:
+              raise SystemExit("Exactly two solver models required")
+          if {x.get("key_env") for x in models}!={"CODEFORGE_SOLVER_KEY_A","CODEFORGE_SOLVER_KEY_B"}:
+              raise SystemExit("Use the two dedicated solver key variables")
+          if any(not os.environ.get(x["key_env"]) for x in models):
+              raise SystemExit("Missing authorized solver credentials")
+          if len({x["model"].strip().casefold() for x in models})!=2:
+              raise SystemExit("Solver model identities must differ")
+          PY
+      - run: python -m pip install -e '.[test]' 'harbor==0.25.0'
+      - name: Generate five feature packages
+        env:
+          CODEFORGE_AI_ENDPOINT: ${{ vars.CODEFORGE_AI_ENDPOINT }}
+          CODEFORGE_AI_MODEL: ${{ vars.CODEFORGE_AI_MODEL }}
+          CODEFORGE_AI_KEY: ${{ secrets.CODEFORGE_AI_KEY }}
+          GENERATION_TOKENS: ${{ inputs.generation_tokens }}
+        run: python -m codeforge.competition generate --source live-work/click --out live-work/generation --tokens "$GENERATION_TOKENS" --seconds 7200
+      - name: Independent novelty screening
+        env:
+          CODEFORGE_AI_ENDPOINT: ${{ vars.CODEFORGE_REVIEW_ENDPOINT }}
+          CODEFORGE_AI_MODEL: ${{ vars.CODEFORGE_REVIEW_MODEL }}
+          CODEFORGE_AI_KEY: ${{ secrets.CODEFORGE_REVIEW_KEY }}
+          REVIEW_TOKENS: ${{ inputs.review_tokens }}
+        run: python -m codeforge.competition audit --source live-work/click --run live-work/generation --out live-work/review --tokens "$REVIEW_TOKENS" --seconds 1800
+      - name: Live multi-model benchmark
+        env:
+          CODEFORGE_SOLVER_MODELS: ${{ vars.CODEFORGE_SOLVER_MODELS }}
+          CODEFORGE_SOLVER_KEY_A: ${{ secrets.CODEFORGE_SOLVER_KEY_A }}
+          CODEFORGE_SOLVER_KEY_B: ${{ secrets.CODEFORGE_SOLVER_KEY_B }}
+          SOLVER_TOKENS: ${{ inputs.solver_tokens }}
+        run: python -m codeforge.competition benchmark --source live-work/click --run live-work/generation --out live-work/benchmark --tokens "$SOLVER_TOKENS" --seconds 300 --repetitions 3
+      - name: Verify and export five-package archive
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from codeforge.competition.artifacts import archive, report
+          import json
+          root=Path("live-work/generation")
+          result=report(root)
+          if not result["fivePackageGate"]:
+              raise SystemExit("Five-package gate failed")
+          Path("live-work/verified-five-tasks.zip").write_bytes(archive(root))
+          Path("live-work/verification-report.json").write_text(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-competition-evidence
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            backend/live-work/generation/manifest.json
+            backend/live-work/generation/baseline.json
+            backend/live-work/generation/baseline-tests.log
+            backend/live-work/generation/tasks/
+            backend/live-work/generation/candidates/
+            backend/live-work/review/independent-review.json
+            backend/live-work/benchmark/
+            backend/live-work/verified-five-tasks.zip
+            backend/live-work/verification-report.json
