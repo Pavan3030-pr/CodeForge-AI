@@ -1,7 +1,7 @@
 export type Check = {name:string; outcome:"pass"|"fail"|"error"|"not_run"; detail:string};
 export type Task = {id:string;title:string;family:string;difficulty:"easy"|"medium"|"hard";requirements:string[];referencePatch:string;testPatch:string;checks:Check[];mutantsKilled:number;mutantsTotal:number;repeatsPassed:number;repeatsTotal:number;status:"accepted"|"rejected"|"pending"};
 export type Result = {taskId:string;model:string;outcome:"pass"|"fail"|"error";durationMs:number;costUsd:number|null};
-export type Evidence = {schemaVersion:1;runId:string;repository:string;commit:string;tasks:Task[];benchmarks:Result[]};
+export type Evidence = {schemaVersion:1;runId:string;repository:string;commit:string;tasks:Task[];benchmarks:Result[];provenance?:Record<string,unknown>};
 export const requiredChecks = ["baseline_feature","reference_feature","regression","repeatability"] as const;
 const obj=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const str=(v:unknown):v is string=>typeof v==="string"&&v.trim().length>0;
@@ -18,7 +18,7 @@ function result(v:unknown):v is Result{return obj(v)&&str(v.taskId)&&str(v.model
 export function parseEvidence(value:unknown):Evidence{
  if(!obj(value)||value.schemaVersion!==1||!str(value.runId)||!str(value.repository)||typeof value.commit!=="string"||!(/^[a-f0-9]{40}$/i.test(value.commit))||!Array.isArray(value.tasks)||!value.tasks.every(task)||!Array.isArray(value.benchmarks)||!value.benchmarks.every(result))throw new Error("Invalid CodeForge evidence schema (version 1).");
  const ids=new Set(value.tasks.map(t=>t.id));if(ids.size!==value.tasks.length||value.benchmarks.some(b=>!ids.has(b.taskId)))throw new Error("Task identifiers must be unique and benchmark results must reference existing tasks.");
- return {schemaVersion:1,runId:value.runId,repository:value.repository,commit:value.commit,tasks:value.tasks,benchmarks:value.benchmarks};
+ return {schemaVersion:1,runId:value.runId,repository:value.repository,commit:value.commit,tasks:value.tasks,benchmarks:value.benchmarks,...(obj(value.provenance)?{provenance:value.provenance}:{})};
 }
 export function gateIssues(t:Task):string[]{
  const issues:string[]=[];
