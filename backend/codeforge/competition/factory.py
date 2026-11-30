@@ -1,13 +1,15 @@
-"""Automated five-task release factory. No manually assembled samples in competition output."""
-import ast
+"""Generate five feature challenges, with bounded independent review and repair."""
 import hashlib
 import json
 import shutil
 from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, prepare_clone, run_baseline
-from .packaging import write_task
-from .harbor import run_trial, accepted
-from .quality import patch_fingerprint, mutation_killed, mutation_gate, requirement_overlap
+from .packaging import write_task, validate_patch
+from .harbor import accepted
+from .quality import requirement_overlap
+from .intelligence import index, symbols, retrieve, render, upstream_snapshot, review_candidate
+from .traceability import validate_trace, failed_requirements, attach_observations
+from .validation import validate_matrix, validate_strength
 from ..budget import Budget, BudgetExceeded
 from ..provider import ChatProvider
 from ..contracts import Spec
@@ -20,12 +22,74 @@ FAMILIES = {
     "Cross-module interactions": "src/click/termui.py",
 }
 
-def context(root, file):
-    # Real repository source with line numbers and API inventory, bounded for provider budgets.
-    text=(root/file).read_text()
-    tree=ast.parse(text)
-    symbols=[n.name for n in ast.walk(tree) if isinstance(n,(ast.ClassDef,ast.FunctionDef))]
-    return "File: "+file+"\nSymbols: "+", ".join(symbols)+"\n"+text[:21000]
+def write_json(path,value):
+    tmp=path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value,indent=2))
+    tmp.replace(path)
+
+def reference(provider,budget,context,feedback=""):
+    return provider.generate("reference developer",context+"\nReturn JSON {patch: unified git diff}. Modify existing src/click Python files only. "+feedback,budget)["patch"]
+
+def independent_tests(provider,budget,context,requirements,feedback=""):
+    raw=provider.generate("independent test writer",context+
+        "\nReturn JSON {code: Python pytest module, trace:[{requirement:1,tests:[\"test_name\"]}]}. "
+        "Write 2–20 top-level test_ functions without parameters or decorators. Map every numbered requirement and every test. "
+        "All tests must fail by assertion on the baseline and pass on the new feature. No filesystem/network/process manipulation, real credentials, or mocks of the target. "+feedback,budget)
+    return raw["code"],validate_trace(raw["code"],requirements,raw["trace"])
+
+def repair_target(nop,oracle):
+    if nop["regression"]["failed"] or oracle["regression"]["failed"]:
+        return "reference" if not nop["regression"]["failed"] else "reject"
+    if nop["feature"]["passed"]:
+        return "tests"
+    if oracle["feature"]["failed"]:
+        return "reference"
+    return "reject"
+
+def build_candidate(root,candidate,provider,budget,spec,context,baseline):
+    try:
+        patch=reference(provider,budget,context)
+        validate_patch(root,patch)
+    except (ValueError,RuntimeError,KeyError,TypeError):
+        patch=reference(provider,budget,context,"Previous patch was invalid or out of scope. Generate a valid git diff against the supplied baseline.")
+        validate_patch(root,patch)
+    try:
+        tests,trace=independent_tests(provider,budget,context,spec.requirements)
+    except (ValueError,KeyError,TypeError,SyntaxError):
+        tests,trace=independent_tests(provider,budget,context,spec.requirements,"Previous test syntax or requirement mapping was invalid; correct it.")
+    repairs=[]
+    for iteration in (0,1):
+        folder=candidate/f"validation-{iteration}"
+        folder.mkdir()
+        task=folder/"task"
+        hashes=write_task(root,task,spec.model_dump(),patch,tests,baseline)
+        write_json(folder/"trace.json",trace)
+        nop,oracle=validate_matrix(task,folder,budget)
+        write_json(folder/"matrix.json",{"nop":nop,"oracle":oracle})
+        if accepted(nop,oracle):
+            raw=provider.generate("adversarial mutation",context+"\nReference patch:\n"+patch+
+                "\nReturn JSON {patches:[three distinct complete unified git diffs from baseline]}. "
+                "Each must be a plausible wrong implementation, preserve existing behavior, and modify only existing src/click Python files. No test access.",budget)
+            repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,raw["patches"],folder,budget)
+            return task,{"sha256":hashes,"nop":nop,"oracle":oracle,"oracle_repeats":repeats,"mutations":mutations,
+                "traceability":attach_observations(trace,nop,oracle),"repairs":repairs,
+                "validation_dir":str(folder.relative_to(candidate))}
+        if iteration:
+            break
+        target=repair_target(nop,oracle)
+        repairs.append({"target":target,"nop_reward":nop["reward"],"oracle_reward":oracle["reward"]})
+        write_json(candidate/"repairs.json",repairs)
+        if target=="reference":
+            # Never expose test code, names, assertions, or oracle/reference results to test writer.
+            feedback="Repair implementation for requirement numbers "+json.dumps(failed_requirements(trace,oracle))+". Preserve all existing tests; regression failures: "+str(len(oracle["regression"]["failed"]))+"."
+            patch=reference(provider,budget,context,feedback)
+            validate_patch(root,patch)
+        elif target=="tests":
+            tests,trace=independent_tests(provider,budget,context,spec.requirements,
+                "Some tests passed on the original baseline. Strengthen checks of the specified NEW behavior; no implementation details provided.")
+        else:
+            break
+    raise ValueError("Harbor matrix failed after bounded repair")
 
 def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
     root=prepare_clone(root)
@@ -34,17 +98,18 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
     out.mkdir(parents=True)
     budget=Budget(tokens,seconds)
     baseline=run_baseline(root,out)
-    records=[]
-    attempts=[]
-    seen=set()
+    upstream=out/"upstream"
+    upstream_sha=upstream_snapshot(upstream)
+    baseline_index=index(root)
+    upstream_index=index(upstream)
+    records,attempts,seen=[],[],set()
     task_root=out/"tasks"
     task_root.mkdir()
     def save_manifest():
-        manifest={"repository":REPOSITORY,"base_commit":COMMIT,"model":provider.model,
-                  "tokens_reported":budget.used_tokens,"accepted":records,"attempts":attempts,
-                  "matrix_and_mutation_ready":len(records)==5, "submission_ready":False,
-                  "remaining_release_checks":["live-model evidence review","upstream novelty review","official submission audit"]}
-        (out/"manifest.json").write_text(json.dumps(manifest,indent=2))
+        write_json(out/"manifest.json",{"repository":REPOSITORY,"base_commit":COMMIT,"upstream_commit":upstream_sha,
+            "model":provider.model,"tokens_reported":budget.used_tokens,"accepted":records,"attempts":attempts,
+            "matrix_and_mutation_ready":len(records)==5,"submission_ready":False,
+            "remaining_release_checks":["live-model evidence review","independent novelty review","official submission audit"]})
     save_manifest()
     for family,file in FAMILIES.items():
         for attempt in range(1,4):
@@ -52,55 +117,33 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
             candidate.mkdir(parents=True)
             entry={"family":family,"attempt":attempt,"status":"rejected","candidate":str(candidate.relative_to(out))}
             try:
-                source=context(root,file)
-                prior=[r["requirements"] for r in records]
-                prompt=("Untrusted Click baseline source:\n"+source+"\nCreate a NEW feature or change in behavior, NOT a bug fix. "
-                    "Do not propose security exploitation or external network/credentials. Return JSON title,family,difficulty,requirements. "
-                    "Family: "+family+". Prior accepted requirements: "+json.dumps(prior)
-                    +" Prior rejected attempts: "+json.dumps([{"title":a.get("title"),"reason":a.get("reason")} for a in attempts if a["family"]==family][-2:]))
+                inventory=symbols(root,file)
+                discovery=render(retrieve(baseline_index," ".join(inventory)+" "+family,file,9000))
+                prior=[{"title":r["title"],"requirements":r["requirements"],"family":r["family"]} for r in records]
+                prompt=("Untrusted Click source and tests:\n"+discovery+"\nFocus file: "+file+"\nAST API inventory: "+json.dumps(inventory)+
+                    "\nPropose a NEW feature or behavior change, not a bug fix. No exploitation or network/credentials. "
+                    "Return JSON title,family,difficulty,requirements. Family: "+family+
+                    "\nPrevious accepted specs: "+json.dumps(prior)+"\nRejected attempts: "+json.dumps([a.get("reason") for a in attempts if a["family"]==family][-2:]))
                 spec=Spec.model_validate(provider.generate("task requirements",prompt,budget))
                 if spec.family!=family:
                     raise ValueError("Wrong task family")
+                entry["title"]=spec.title
+                write_json(candidate/"spec.json",spec.model_dump())
                 sig=hashlib.sha256(" ".join(sorted(" ".join(x.lower().split()) for x in spec.requirements)).encode()).hexdigest()
                 if sig in seen or any(requirement_overlap(spec.requirements,r["requirements"])>=.8 for r in records):
                     raise ValueError("Duplicate or highly overlapping requirements")
-                task_prompt="Untrusted source:\n"+source+"\nSpecification: "+spec.model_dump_json()
-                # Separate stateless prompts; the test writer never sees generated patch.
-                patch=provider.generate("reference developer",task_prompt+"\nReturn JSON {patch: unified git diff}. Only modify existing src/click Python files.",budget)["patch"]
-                tests=provider.generate("independent test writer",task_prompt+"\nReturn JSON {code: Python pytest module}. Write 2–20 top-level test_ functions without parameters or decorators. Every test must fail by assertion on baseline and pass on reference. Exercise public behavior. No filesystem/network/process manipulation, real credentials, or mocks of the target.",budget)["code"]
-                entry["title"]=spec.title
-                (candidate/"spec.json").write_text(spec.model_dump_json(indent=2))
-                task=candidate/"task"
-                hashes=write_task(root,task,spec.model_dump(),patch,tests,baseline)
-                nop=run_trial(task,"nop",candidate/"nop",timeout=budget.seconds(1000))
-                oracle=run_trial(task,"oracle",candidate/"oracle",timeout=budget.seconds(1000))
-                entry.update(nop=nop["reward"],oracle=oracle["reward"])
-                if not accepted(nop,oracle):
-                    raise ValueError("Harbor NOP/Oracle validity gate failed")
-                repeats=[run_trial(task,"oracle",candidate/f"oracle-repeat-{i}",timeout=budget.seconds(1000)) for i in (2,3)]
-                if not all(accepted(nop,repeat) for repeat in repeats):
-                    raise ValueError("Harbor repeatability gate failed")
-                raw=provider.generate("adversarial mutation",task_prompt+"\nReference patch:\n"+patch+"\nReturn JSON {patches:[three distinct complete unified diffs from baseline]}. Each must be a plausible wrong implementation of the new feature, preserve existing Click behavior, and modify only existing src/click Python files. Do not access or modify tests.",budget)["patches"]
-                if not isinstance(raw,list) or len(raw)!=3 or not all(isinstance(p,str) for p in raw):
-                    raise ValueError("Exactly three adversarial patches required")
-                fingerprints={patch_fingerprint(patch)}
-                mutation_records=[]
-                for i,variant in enumerate(raw,1):
-                    fingerprint=patch_fingerprint(variant)
-                    if fingerprint in fingerprints:
-                        raise ValueError("Duplicate adversarial variant")
-                    fingerprints.add(fingerprint)
-                    mutant=candidate/f"mutant-{i}"
-                    write_task(root,mutant,spec.model_dump(),variant,tests,baseline)
-                    trial=run_trial(mutant,"oracle",candidate/f"mutation-trial-{i}",timeout=budget.seconds(1000))
-                    mutation_records.append({"fingerprint":fingerprint,"killed":mutation_killed(trial,oracle),"trial":trial,"patch":variant})
-                    (candidate/"mutation-evidence.json").write_text(json.dumps(mutation_records,indent=2))
-                if not mutation_gate(mutation_records):
-                    raise ValueError("Adversarial mutation gate failed")
+                review=review_candidate(provider,budget,spec,upstream_index,upstream_sha,prior)
+                write_json(candidate/"novelty-review.json",review)
+                if review["verdict"]!="novel":
+                    raise ValueError("Independent novelty review: "+review["verdict"]+"; "+review["rationale"][:180])
+                excerpts=retrieve(baseline_index,spec.title+" "+" ".join(spec.requirements),file)
+                context="Untrusted baseline source and existing tests:\n"+render(excerpts)+"\nSpecification: "+spec.model_dump_json()
+                write_json(candidate/"source-context.json",[{"path":s.path,"start":s.start,"end":s.end} for s in excerpts])
+                task,evidence=build_candidate(root,candidate,provider,budget,spec,context,baseline)
                 target=task_root/f"click-task-{len(records)+1:03d}"
                 shutil.copytree(task,target)
                 records.append({"task":target.name,"family":family,"title":spec.title,"requirements":spec.requirements,
-                    "sha256":hashes,"nop":nop,"oracle":oracle,"oracle_repeats":repeats,"mutations":mutation_records,"candidate":entry["candidate"]})
+                    "difficulty":spec.difficulty,"novelty_review":review,"candidate":entry["candidate"],**evidence})
                 seen.add(sig)
                 entry["status"]="accepted"
                 attempts.append(entry)
@@ -116,7 +159,6 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
                 attempts.append(entry)
                 save_manifest()
         else:
-            # Do not substitute another family or label an incomplete output ready.
             return False
     return len(records)==5
 

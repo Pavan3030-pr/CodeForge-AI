@@ -29,7 +29,6 @@ jobs:
           name: harbor-smoke-evidence
           path: |
             backend/competition-smoke/baseline/
-            backend/competition-smoke/nop/
-            backend/competition-smoke/oracle/
+            backend/competition-smoke/candidate/
             backend/competition-smoke/smoke-result.json
           if-no-files-found: ignore

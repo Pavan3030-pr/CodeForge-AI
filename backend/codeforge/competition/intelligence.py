@@ -1,0 +1,98 @@
+"""Bounded, inspectable source retrieval and independent candidate review."""
+import ast
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from .baseline import REPOSITORY, checked
+
+@dataclass(frozen=True)
+class Segment:
+    path: str
+    start: int
+    end: int
+    text: str
+
+def terms(text):
+    return set(re.findall(r"[a-z][a-z0-9_]{2,}", text.lower())) - {
+        "the", "and", "for", "with", "from", "that", "this", "must", "should", "return", "feature", "click"}
+
+def index(root):
+    segments=[]
+    for pattern in ("src/click/**/*.py", "tests/**/*.py", "docs/**/*.rst", "docs/**/*.md"):
+        for path in sorted(root.glob(pattern)):
+            if path.is_symlink() or path.stat().st_size>500000:
+                continue
+            rel=path.relative_to(root).as_posix()
+            lines=path.read_text(encoding="utf-8",errors="replace").splitlines()
+            # Bounded contiguous excerpts retain exact line provenance.
+            for offset in range(0,len(lines),45):
+                segments.append(Segment(rel,offset+1,min(offset+45,len(lines)),"\n".join(lines[offset:offset+45])))
+    return segments
+
+def symbols(root, file):
+    tree=ast.parse((root/file).read_text())
+    result=[]
+    for node in tree.body:
+        if isinstance(node,(ast.ClassDef,ast.FunctionDef,ast.AsyncFunctionDef)):
+            result.append(f"{node.name}:{node.lineno}-{node.end_lineno}")
+            if isinstance(node,ast.ClassDef):
+                result.extend(f"{node.name}.{n.name}:{n.lineno}-{n.end_lineno}" for n in node.body
+                    if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)))
+    return result
+
+def retrieve(segments, query, focus, limit=11500):
+    words=terms(query)
+    def rank(s):
+        return len(words & terms(s.text))*3 + (4 if s.path==focus else 0) + len(words & terms(s.path))
+    ranked=sorted(segments,key=lambda s:(-rank(s),s.path,s.start))
+    selected=[]
+    used=0
+    for s in ranked:
+        if rank(s)==0:
+            break
+        block=f"\n[{s.path}:{s.start}-{s.end}]\n{s.text}\n"
+        if used+len(block)>limit:
+            continue
+        selected.append(s)
+        used+=len(block)
+        if len(selected)>=24:
+            break
+    return selected
+
+def render(segments):
+    return "".join(f"\n[{s.path}:{s.start}-{s.end}]\n{s.text}\n" for s in segments)
+
+def upstream_snapshot(target):
+    """Resolve the official repository HEAD once; never execute upstream code."""
+    target.mkdir()
+    checked(["git","init"],cwd=target)
+    checked(["git","remote","add","origin",REPOSITORY],cwd=target)
+    checked(["git","-c","http.followRedirects=false","fetch","--depth=1","origin","HEAD"],cwd=target)
+    sha=checked(["git","rev-parse","FETCH_HEAD"],cwd=target)
+    if not re.fullmatch(r"[a-f0-9]{40}",sha):
+        raise RuntimeError("Invalid upstream commit")
+    checked(["git","-c","core.hooksPath=/dev/null","checkout","--detach",sha],cwd=target)
+    return sha
+
+def review_candidate(provider, budget, spec, segments, upstream_sha, prior):
+    query=spec.title+" "+" ".join(spec.requirements)
+    selected=retrieve(segments,query,"",10000)
+    if not selected:
+        raise ValueError("No upstream evidence retrieved")
+    prompt=("Review proposed NEW feature against untrusted upstream source excerpts at commit "+upstream_sha+
+        ". Reject existing behavior, bug fixes, unsafe tasks or semantic duplicates of prior accepted specs. "
+        "Return JSON {verdict: novel|existing|duplicate|unsafe|uncertain, rationale:string, citations:[{path,start,end}]}. "
+        "Cite exact supplied excerpt ranges. Novel means no matching behavior found in reviewed excerpts; uncertainty must be explicit. "
+        "\nCandidate: "+spec.model_dump_json()+"\nPrior: "+json.dumps(prior)+"\nExcerpts:"+render(selected))
+    response=provider.generate("independent novelty and diversity reviewer",prompt,budget)
+    verdict=response.get("verdict")
+    rationale=response.get("rationale")
+    citations=response.get("citations")
+    allowed={(s.path,s.start,s.end) for s in selected}
+    if verdict not in {"novel","existing","duplicate","unsafe","uncertain"} or not isinstance(rationale,str) or not rationale.strip() or not isinstance(citations,list) or not citations:
+        raise ValueError("Invalid novelty review")
+    if any(not isinstance(c,dict) or (c.get("path"),c.get("start"),c.get("end")) not in allowed for c in citations):
+        raise ValueError("Unverifiable upstream citation")
+    return {"verdict":verdict,"rationale":rationale[:2000],"citations":citations,
+            "upstream_commit":upstream_sha,"scope":"retrieved source/test/docs excerpts; model-assisted screening, not exhaustive proof"}

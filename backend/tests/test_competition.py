@@ -42,3 +42,50 @@ def test_variation_fingerprints():
     assert patch_fingerprint("+foo = 1\n") == patch_fingerprint("+foo=1\n")
     assert patch_fingerprint("+foo=1") != patch_fingerprint("+foo=2")
     assert requirement_overlap(["Add a new flag"],["Add a new flag"]) == 1
+
+from codeforge.competition.intelligence import index, retrieve, symbols, review_candidate
+from codeforge.competition.traceability import validate_trace, failed_requirements, attach_observations
+from codeforge.competition.factory import repair_target
+from codeforge.contracts import Spec
+from codeforge.budget import Budget
+
+CODE="def test_a():\n    assert True\ndef test_b():\n    assert True\n"
+REQ=["A new feature requirement","Another feature requirement"]
+MAP=[{"requirement":1,"tests":["test_a"]},{"requirement":2,"tests":["test_b"]}]
+
+def test_traceability():
+    trace=validate_trace(CODE,REQ,MAP)
+    nop={"feature":{"failed":["test_feature.py::test_a","test_feature.py::test_b"]}}
+    oracle={"feature":{"passed":["test_feature.py::test_a","test_feature.py::test_b"],"failed":[]}}
+    assert failed_requirements(trace,nop)==[1,2]
+    assert all(x["oracle_passed"] and x["nop_failed"] for x in attach_observations(trace,nop,oracle))
+
+@pytest.mark.parametrize("mapping",[[],[MAP[0],MAP[0]],[MAP[0],{"requirement":2,"tests":["test_missing"]}],[MAP[0],{"requirement":2,"tests":["test_a"]}]])
+def test_trace_rejects_invalid_coverage(mapping):
+    with pytest.raises(ValueError):
+        validate_trace(CODE,REQ,mapping)
+
+def test_repair_target():
+    nop=record(0,[],["a","b"])
+    oracle=record(.5,["a"],["b"])
+    assert repair_target(nop,oracle)=="reference"
+    assert repair_target(record(.5,["a"],["b"]),oracle)=="tests"
+    assert repair_target(record(0,[],["a","b"],True),oracle)=="reject"
+
+def test_repository_retrieval_and_review(tmp_path):
+    p=tmp_path/"src/click/utils.py"
+    p.parent.mkdir(parents=True)
+    p.write_text("def echo_message(value):\n    return value\n")
+    segments=index(tmp_path)
+    assert symbols(tmp_path,"src/click/utils.py")==["echo_message:1-2"]
+    assert retrieve(segments,"echo_message","")[0].path=="src/click/utils.py"
+    spec=Spec(title="Add echo_message conversion",family="Business rules",difficulty="easy",requirements=REQ)
+    class Reviewer:
+        def generate(self,role,prompt,budget):
+            return {"verdict":"existing","rationale":"Matching symbol","citations":[{"path":"src/click/utils.py","start":1,"end":2}]}
+    assert review_candidate(Reviewer(),Budget(10000,60),spec,segments,"a"*40,[])["verdict"]=="existing"
+    class BadReviewer:
+        def generate(self,*args):
+            return {"verdict":"novel","rationale":"Unknown","citations":[{"path":"fake","start":1,"end":2}]}
+    with pytest.raises(ValueError,match="Unverifiable"):
+        review_candidate(BadReviewer(),Budget(10000,60),spec,segments,"a"*40,[])

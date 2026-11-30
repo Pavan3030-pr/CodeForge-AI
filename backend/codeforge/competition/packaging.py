@@ -17,6 +17,17 @@ class Capture:
         self.failed = set()
         self.invalid = set()
         self.skipped = set()
+        self.nonassertion = set()
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_makereport(self, item, call):
+        outcome = yield
+        report = outcome.get_result()
+        if report.when == "call" and report.failed and call.excinfo is not None:
+            exc = call.excinfo.value
+            expected = isinstance(exc, AssertionError) or (isinstance(exc, pytest.fail.Exception) and str(exc).startswith(("DID NOT RAISE", "DID NOT WARN")))
+            if not expected:
+                self.nonassertion.add(item.nodeid)
 
     def pytest_collection_finish(self, session):
         self.ids = [x.nodeid for x in session.items]
@@ -35,7 +46,7 @@ capture = Capture()
 code = pytest.main(["-q", "--tb=short", *sys.argv[1:]], plugins=[capture])
 print("CODEFORGE_PYTEST " + json.dumps({
     "exit": int(code), "ids": capture.ids, "passed": sorted(capture.passed),
-    "failed": sorted(capture.failed), "skipped": sorted(capture.skipped), "invalid": sorted(capture.invalid)}), flush=True)
+    "failed": sorted(capture.failed), "skipped": sorted(capture.skipped), "invalid": sorted(capture.invalid), "nonassertion": sorted(capture.nonassertion)}), flush=True)
 sys.exit(int(code))
 '''
 
@@ -56,13 +67,15 @@ def execute(name, target):
     expected = json.loads(Path("/tests/" + name + ".json").read_text())
     skipped = json.loads(Path("/tests/baseline_skipped.json").read_text()) if name == "pass_to_pass" else []
     if name == "fail_to_pass":
-        for key in ("ids","passed","failed","skipped","invalid"):
+        for key in ("ids","passed","failed","skipped","invalid","nonassertion"):
             rec[key] = ["test_feature.py::" + x.split("::",1)[-1] for x in rec[key]]
     if (p.returncode != rec["exit"] or rec["exit"] not in (0,1) or
         set(rec["ids"]) != set(expected) | set(skipped) or rec["invalid"] or set(rec["skipped"]) != set(skipped) or
         set(rec["passed"]) & set(rec["failed"]) or
         set(rec["passed"]) | set(rec["failed"]) != set(expected)):
         raise RuntimeError("Collection, execution or infrastructure failure")
+    if name == "fail_to_pass" and rec["nonassertion"]:
+        raise RuntimeError("Feature tests failed for non-assertion reasons")
     return rec
 
 regression = execute("pass_to_pass", "tests")
