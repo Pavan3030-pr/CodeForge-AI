@@ -60,3 +60,7 @@ test("example walkthrough and gate outcome are clear",async({page})=>{
  await page.goto("/");await page.getByRole("button",{name:"Reference patch",exact:true}).click();await expect(page.getByText("def apply_coupon(cart, coupon):",{exact:false})).toBeVisible();await page.getByRole("button",{name:"Independent tests",exact:true}).click();await expect(page.getByText("def test_expired_coupon_is_rejected():",{exact:false})).toBeVisible();
  await load(page);await page.getByLabel("Search tasks").fill("weak");await expect(page.getByText("Coupon validation",{exact:true})).toHaveCount(0);await expect(page.getByRole("row").filter({hasText:"Weak tests"}).getByText("Blocked",{exact:true})).toBeVisible();
 });
+
+test("task title and action stay readable on mobile",async({page})=>{
+ await load(page);const row=page.getByRole("row").filter({hasText:"Coupon validation"});await expect(row.getByRole("button",{name:"Inspect"})).toBeVisible();const title=row.getByText("Coupon validation",{exact:true});const bounds=await title.boundingBox();expect(bounds?.width??0).toBeGreaterThan(75);
+});

@@ -65,3 +65,23 @@ body{font-variant-numeric:tabular-nums}
 .gate-status{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:740;white-space:nowrap}.gate-eligible{color:#23573c}.gate-blocked{color:#983e29}.reported-status{color:#62584f;font-size:13px;text-transform:capitalize}.table-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.search-field{display:flex;align-items:center;gap:8px;border:1px solid #b8aa97;border-radius:6px;background:#f9f5ed;padding:0 10px;color:#62584f;min-width:0}.search-field input{border:0;background:transparent;padding:8px 0;min-height:42px;min-width:0;width:170px}.search-field:focus-within{outline:2px solid #a8472c;outline-offset:2px}.search-field input:focus{outline:none}.table-count{font-size:13px;color:#62584f;margin:0 0 12px}.table-wrap:focus-visible{outline:2px solid #a8472c;outline-offset:3px}.table-wrap td{line-height:1.5}.table-wrap td:nth-child(5){max-width:220px}.task-index button.selected{border-color:#a8472c}.task-index button{min-height:44px}.status{font-size:12px}.metrics strong{font-weight:760}
 input::placeholder{color:#6b5a4a;opacity:1}.brand-dot{color:#943b23}.eyebrow,.micro-label{color:#62584f}
 @media(max-width:780px){.studio-landing .hero{padding-top:34px;padding-bottom:28px}.example-preview .preview-sheet{padding:17px}.example-tabs button{font-size:11px;padding:9px 5px;gap:4px}.example-tabs button svg{width:13px}.example-content{min-height:178px}.method-strip{grid-template-columns:1fr 1fr;padding:0 20px}.method-strip>div{padding:15px 12px}.method-strip>div:nth-child(2){border-right:0}.method-strip>div:nth-child(3){padding-left:0;border-top:1px solid #d4c8b7}.method-strip>div:nth-child(4){border-top:1px solid #d4c8b7}.table-controls{width:100%}.search-field{flex:1}.search-field input{width:100%}.table-controls select{flex:0 1 auto}.gate-status{font-size:12px}}
+
+.table-wrap table:not(.validation-table){min-width:440px}
+@media(max-width:780px){
+ .validation-table,.validation-table tbody{display:block;width:100%}
+ .validation-table thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+ .validation-table tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;padding:15px 0;border-top:1px solid var(--line)}
+ .validation-table tbody td{display:block;padding:0;min-width:0;border:0;overflow-wrap:break-word;max-width:none!important}
+ .validation-table tbody td:before{display:block;content:attr(data-label);font-size:11px;font-weight:650;color:#62584f;margin-bottom:5px}
+ .validation-table tbody td:first-child{grid-column:1/-1;font-size:16px}
+ .validation-table tbody td:nth-child(4){grid-column:1/-1}
+ .validation-table tbody td:last-child{align-self:end;justify-self:end}
+ .validation-table tbody td:last-child:before{display:none}
+ .validation-table tbody td:last-child button{min-height:40px}
+ .validation-table tbody tr:hover{background:transparent}
+ .evidence-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .evidence-metrics article{padding:12px 8px}
+ .evidence-metrics article+article{border-top:0;border-left:1px solid var(--line)}
+ .evidence-metrics span,.evidence-metrics small{font-size:11px;overflow-wrap:break-word}
+ .evidence-metrics strong{font-size:26px}
+}
