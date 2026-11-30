@@ -1,0 +1,193 @@
+"""Infrastructure contracts using local files and explicitly simulated external calls."""
+import ast
+import json
+import os
+import signal
+import subprocess
+import sys
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+import pytest
+from codeforge.competition import baseline as b, harbor as h, integrity as k
+from codeforge.competition import policy as p, process as proc, packaging as pack
+from codeforge.competition import intelligence as i, traceability as tr, validation as v
+from codeforge.budget import Budget
+from test_competition import observation, CODE, REQ, MAP
+
+@pytest.fixture
+def raw_trial(tmp_path):
+    task=tmp_path/"task"
+    tests=task/"tests"
+    tests.mkdir(parents=True)
+    observed,expected=observation()
+    for name,key in (("fail_to_pass","feature"),("pass_to_pass","regression"),("baseline_skipped","skipped")):
+        (tests/(name+".json")).write_text(json.dumps(sorted(expected[key])))
+    trial=tmp_path/"trial/result.json"
+    log=trial.parent/"verifier"
+    log.mkdir(parents=True)
+    raw={"id":"trial-test","trial_name":"task__abcdefg","task_name":"task","finished_at":"2026-01-01",
+        "agent_info":{"name":"oracle"},"config":{"agent":{"name":"oracle"}},"verifier_result":{"rewards":{"reward":.5}}}
+    trial.write_text(json.dumps(raw))
+    (log/"test-stdout.txt").write_text("CODEFORGE_HARBOR "+json.dumps(observed)+"\n")
+    (log/"codeforge-evidence.json").write_text(json.dumps(observed))
+    (log/"reward.txt").write_text(".5")
+    return task,trial,log,raw,observed
+
+def test_trial_records_and_digests(raw_trial):
+    task,trial,log,raw,observed=raw_trial
+    actual,digests=k.check_raw_trial(trial,"oracle",task)
+    assert actual==observed and len(digests)==4
+    assert digests["result"]==k.file_digest(trial)
+
+@pytest.mark.parametrize("field,value,reason",[
+    ("finished_at",None,"did not finish"),("task_name","other","task identity"),
+    ("exception_info",{"type":"RuntimeError"},"did not finish"),
+    ("agent_info",{"name":"nop"},"did not finish")])
+def test_trial_rejects_invalid_metadata(raw_trial,field,value,reason):
+    task,trial,log,raw,observed=raw_trial
+    raw[field]=value
+    trial.write_text(json.dumps(raw))
+    with pytest.raises(ValueError,match=reason):
+        k.check_raw_trial(trial,"oracle",task)
+
+def test_trial_rejects_inconsistent_records(raw_trial):
+    task,trial,log,raw,observed=raw_trial
+    evidence=log/"codeforge-evidence.json"
+    evidence.write_text("{}")
+    with pytest.raises(ValueError,match="disagrees with stdout"):
+        k.check_raw_trial(trial,"oracle",task)
+    evidence.write_text(json.dumps(observed))
+    (log/"reward.txt").write_text("1")
+    with pytest.raises(ValueError,match="reward disagrees"):
+        k.check_raw_trial(trial,"oracle",task)
+
+def test_inventory_rejects_invalid_and_missing_observation(raw_trial):
+    task,*_=raw_trial
+    (task/"tests/pass_to_pass.json").write_text("[]")
+    with pytest.raises(ValueError,match="Invalid package"):
+        k.inventory(task)
+    with pytest.raises(ValueError,match="Missing verifier"):
+        k.validate_observation(None,{})
+
+@pytest.mark.parametrize("mode",["version","agent","command","missing","ambiguous"])
+def test_harbor_invocation_failure(tmp_path,monkeypatch,mode):
+    task=tmp_path/"task"
+    task.mkdir()
+    out=tmp_path/"out"
+    monkeypatch.setattr(h,"version",lambda n:"0.0" if mode=="version" else b.HARBOR_VERSION)
+    monkeypatch.setattr(h,"cleanup_trial",lambda *args:None)
+    def command(*args,**kwargs):
+        if mode=="ambiguous":
+            for name in ("a","b"):
+                folder=out/name
+                folder.mkdir()
+                (folder/"result.json").write_text(json.dumps({"verifier_result":{},"trial_name":name}))
+        return subprocess.CompletedProcess([],1 if mode=="command" else 0,"","")
+    monkeypatch.setattr(h,"command",command)
+    reason={"version":"Install harbor","agent":"Unsupported","command":"invocation failed",
+            "missing":"exactly one","ambiguous":"exactly one"}[mode]
+    with pytest.raises((RuntimeError,ValueError),match=reason):
+        h.run_trial(task,"bad" if mode=="agent" else "nop",out)
+
+@pytest.mark.parametrize("remove",[False,True])
+def test_cleanup_errors_are_visible(tmp_path,monkeypatch,remove):
+    (tmp_path/"task__Abc1234").mkdir()
+    def command(args,**kwargs):
+        rc=int(not remove or "rm" in args)
+        return subprocess.CompletedProcess(args,rc,"abc123\n","")
+    monkeypatch.setattr(h,"command",command)
+    with pytest.raises(RuntimeError,match="Unable to "+("remove" if remove else "inspect")):
+        h.cleanup_trial(tmp_path,"task")
+
+@pytest.mark.parametrize("mode",["origin","sha","dirty"])
+def test_baseline_clone_checks(tmp_path,monkeypatch,mode):
+    responses=["bad" if mode=="origin" else b.REPOSITORY,"bad" if mode=="sha" else b.COMMIT,"changed" if mode=="dirty" else ""]
+    monkeypatch.setattr(b,"checked",lambda *a,**kw:responses.pop(0))
+    with pytest.raises(ValueError):
+        b.verify_clone(tmp_path)
+
+def test_prepare_clone_existing_checkout(tmp_path,monkeypatch):
+    calls=[]
+    monkeypatch.setattr(b,"verify_clone",lambda path:(calls.append(path) or path))
+    assert b.prepare_clone(tmp_path,Budget(10000,60))==tmp_path
+    assert calls==[tmp_path]
+
+def test_baseline_command_failure_and_marker():
+    with pytest.raises(RuntimeError,match="failed"):
+        b.checked([sys.executable,"-c","raise SystemExit(3)"])
+    for text in ("", "CODEFORGE_PYTEST {}\nCODEFORGE_PYTEST {}"):
+        with pytest.raises(ValueError,match="ambiguous"):
+            b.read_marker(text)
+
+def test_baseline_rejects_failed_pytest(tmp_path,monkeypatch):
+    observed,_=observation()
+    rec=observed["regression"]
+    rec.update(exit=1,passed=[],failed=["old"])
+    monkeypatch.setattr(b,"verify_clone",lambda p:p)
+    monkeypatch.setattr(b,"checked",lambda *a,**k:"")
+    monkeypatch.setattr(b,"command",lambda *a,**k:subprocess.CompletedProcess([],1,"CODEFORGE_PYTEST "+json.dumps(rec),""))
+    with pytest.raises(RuntimeError,match="did not pass"):
+        b.run_baseline(tmp_path,tmp_path/"out")
+    assert (tmp_path/"out/baseline-observed.json").is_file()
+    assert not (tmp_path/"out/baseline.json").exists()
+
+def test_policy_accepts_literal_helpers_and_import_from():
+    code='"""Behavior tests."""\nfrom click import echo\nVALUE=3\ndef test_a():\n    assert VALUE == 3\ndef test_b():\n    assert echo is not None\n'
+    assert isinstance(p.check_feature_source(code),ast.Module)
+    assert p.dotted(ast.Constant(1))==""
+
+@pytest.mark.parametrize("code",["import click\nVALUE=click.echo('bad')\ndef test_a():\n    assert True",
+    "x"*25001])
+def test_policy_rejects_nonliteral_or_large_source(code):
+    with pytest.raises(ValueError):
+        p.check_feature_source(code)
+
+def test_symbol_inventory_includes_methods(tmp_path):
+    file=tmp_path/"api.py"
+    file.write_text("class A:\n    def b(self):\n        return 1\n")
+    assert i.symbols(tmp_path,"api.py")==["A:1-3","A.b:2-3"]
+
+def test_invalid_trace_index():
+    with pytest.raises(ValueError,match="Invalid requirement index"):
+        tr.validate_trace(CODE,REQ,[{"requirement":True,"tests":["test_a"]},MAP[1]])
+
+def test_upstream_checkout_with_budget(tmp_path,monkeypatch):
+    calls=[]
+    def checked(args,**kwargs):
+        calls.append(args)
+        return "a"*40 if "rev-parse" in args else ""
+    monkeypatch.setattr(i,"checked",checked)
+    assert i.upstream_snapshot(tmp_path/"upstream",Budget(10000,60))=="a"*40
+    assert calls[-1][-1]=="a"*40
+
+def test_terminate_already_exited():
+    child=Mock()
+    child.poll.return_value=0
+    proc.terminate(child)
+    child.communicate.assert_not_called()
+
+@pytest.mark.parametrize("race",["term","kill",None])
+def test_terminate_handles_signals_and_races(monkeypatch,race):
+    child=Mock(pid=12345)
+    child.poll.return_value=None
+    child.communicate.side_effect=[subprocess.TimeoutExpired("test",2),("", "")]
+    signals=[]
+    def killpg(pid,sig):
+        assert pid==12345
+        signals.append(sig)
+        if (race=="term" and sig==signal.SIGTERM) or (race=="kill" and sig==signal.SIGKILL):
+            raise ProcessLookupError
+    monkeypatch.setattr(proc.os,"killpg",killpg)
+    proc.terminate(child)
+    assert signals==([signal.SIGTERM] if race=="term" else [signal.SIGTERM,signal.SIGKILL])
+
+def test_process_success_retains_output(tmp_path):
+    log=tmp_path/"logs/out"
+    result=proc.execute([sys.executable,"-c","print('hello')"],cwd=tmp_path,env=os.environ,timeout=10,log=log)
+    assert result.returncode==0 and "hello" in log.read_text()
+
+def test_process_timeout_before_first_poll(tmp_path):
+    with pytest.raises(subprocess.TimeoutExpired):
+        proc.execute([sys.executable,"-c","pass"],cwd=tmp_path,env=os.environ,timeout=0)
