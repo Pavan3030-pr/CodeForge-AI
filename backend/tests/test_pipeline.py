@@ -1,4 +1,4 @@
-from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
@@ -78,7 +78,7 @@ def test_real_container_validation():
     stages = []
     result = Pipeline(FixtureProvider(), DockerSandbox()).execute(
         config(), "fixture-run", lambda *s: stages.append(s), source_loader=load_source)
-    assert result["provenance"]["accepted"] == 1, result
+    assert result["provenance"]["accepted"] == 1, json.dumps(result, indent=2)
     task = result["tasks"][0]
     assert task["status"] == "accepted"
     assert task["repeatsPassed"] == 3
