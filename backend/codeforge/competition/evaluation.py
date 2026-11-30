@@ -165,6 +165,9 @@ def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3,
         task=run/"tasks"/name
         if package_hashes(task)!=record["sha256"]:
             raise ValueError("Task package changed after validation")
+        if not fixture:
+            from .artifacts import verify_task
+            verify_task(run,record)
         tasks.append(task)
     if len(set(tasks))!=len(tasks):
         raise ValueError("Duplicate benchmark task")

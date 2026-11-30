@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, LICENSE, DOCKERFILE, checked, verify_clone
+from .policy import check_feature_source, check_source_change
 
 RUNNER = r'''import json
 import sys
@@ -88,7 +89,7 @@ print("CODEFORGE_HARBOR " + json.dumps(evidence), flush=True)
 '''
 
 def feature_ids(code: str):
-    tree = ast.parse(code)
+    tree = check_feature_source(code)
     names = [node.name for node in tree.body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
     if not 2 <= len(names) <= 20 or len(set(names)) != len(names):
         raise ValueError("Provide 2–20 distinct top-level pytest test functions")
@@ -100,7 +101,7 @@ def feature_ids(code: str):
 
 def validate_patch(root: Path, patch: str):
     verify_clone(root)
-    if not patch or len(patch.encode()) > 60000:
+    if not isinstance(patch,str) or not patch or len(patch.encode()) > 60000:
         raise ValueError("Patch size out of range")
     # Require ordinary modifications of existing source files; reject binary, rename, mode or test changes.
     headers = re.findall(r"^diff --git a/(\S+) b/(\S+)$", patch, re.M)
@@ -119,6 +120,17 @@ def validate_patch(root: Path, patch: str):
         if set(paths) != {a for a,b in headers}:
             raise ValueError("Patch headers and applied paths differ")
         checked(["git","apply","--check",str(p)],cwd=root)
+        # Apply to an isolated copy of only approved files; parse changes without executing them.
+        import shutil
+        scratch=Path(tmp)/"source"
+        scratch.mkdir()
+        for name in paths:
+            dest=scratch/name
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(root/name,dest)
+        checked(["git","apply",str(p)],cwd=scratch)
+        for name in paths:
+            check_source_change((root/name).read_text(),(scratch/name).read_text())
 
 def write_task(root:Path, target:Path, spec:dict, patch:str, tests:str, baseline:dict):
     regression_ids=baseline["passed"]

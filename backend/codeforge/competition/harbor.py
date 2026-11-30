@@ -2,7 +2,8 @@
 from importlib.metadata import version
 import json
 from pathlib import Path
-from .baseline import HARBOR_VERSION, command, read_marker
+from .baseline import HARBOR_VERSION, command
+from .integrity import check_raw_trial
 
 def run_trial(task:Path, agent:str, out:Path, timeout=1000):
     if version("harbor") != HARBOR_VERSION:
@@ -22,18 +23,10 @@ def run_trial(task:Path, agent:str, out:Path, timeout=1000):
     if len(candidates)!=1:
         raise RuntimeError("Expected exactly one Harbor trial result")
     path,data=candidates[0]
-    if data.get("exception_info") or not isinstance(data.get("verifier_result"),dict):
-        raise RuntimeError("Harbor trial failed or returned null reward")
-    rewards=data["verifier_result"].get("rewards")
-    reward=rewards.get("reward") if isinstance(rewards,dict) else None
-    if type(reward) not in (int,float) or not 0<=reward<=1:
-        raise RuntimeError("Invalid reward")
-    verifier=path.parent/"verifier"
-    evidence=read_marker((verifier/"test-stdout.txt").read_text(), "CODEFORGE_HARBOR ")
-    if evidence["reward"] != reward:
-        raise RuntimeError("Harbor reward disagrees with verifier evidence")
-    return {"agent":agent,"reward":reward,"regression":evidence["regression"],"feature":evidence["feature"],
-            "trial":str(path.relative_to(out))}
+    evidence,digests=check_raw_trial(path,agent,task)
+    return {"agent":agent,"reward":evidence["reward"],"regression":evidence["regression"],
+            "feature":evidence["feature"],"trial":str(path.relative_to(out)),"evidence_sha256":digests,
+            "trial_id":data["id"]}
 
 def accepted(nop,oracle):
     return (nop["reward"]==0 and oracle["reward"]==1

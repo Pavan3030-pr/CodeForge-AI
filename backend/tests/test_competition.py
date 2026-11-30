@@ -169,3 +169,46 @@ def test_provider_usage_records_explicit_usd_only(monkeypatch):
     assert client.generate("test","hello",budget)=={}
     assert budget.used_tokens==12 and client.usage[0]["cost_usd"]==.001
     assert client.usage[0]["input_tokens"]==10
+
+from codeforge.competition.integrity import validate_observation
+from codeforge.competition.policy import check_feature_source, check_source_change
+from copy import deepcopy
+
+def observation():
+    def rec(passed,failed,skipped):
+        return {"ids":passed+failed+skipped,"passed":passed,"failed":failed,"skipped":skipped,
+                "invalid":[],"nonassertion":[],"exit":int(bool(failed))}
+    expected={"feature":{"a","b"},"regression":{"old"},"skipped":{"platform"}}
+    observed={"feature":rec(["a"],["b"],[]),"regression":rec(["old"],[],["platform"]),"reward":.5}
+    return observed,expected
+
+def test_observation_recomputes_reward_and_exact_inventory():
+    observed,expected=observation()
+    assert validate_observation(observed,expected)==.5
+    for key,value in [("reward",1),("reward",float("nan")),("reward",True)]:
+        with pytest.raises(ValueError):
+            validate_observation({**observed,key:value},expected)
+    for field,value in [("ids",["a","a","b"]),("nonassertion",["b"]),("passed",["a","b"]),("skipped",["a"]),("exit",0)]:
+        tampered=deepcopy(observed)
+        tampered["feature"][field]=value
+        with pytest.raises(ValueError):
+            validate_observation(tampered,expected)
+
+@pytest.mark.parametrize("source",[
+    "import subprocess\ndef test_a():\n    assert True",
+    "import click\nclick.echo('top level')\ndef test_a():\n    assert True",
+    "import pytest\ndef test_a():\n    pytest.skip('bad')",
+    "def pytest_collection_modifyitems(items):\n    items.clear()\ndef test_a():\n    assert True",
+    "def test_a():\n    pass",
+    "def test_a():\n    assert object.__class__",
+])
+def test_feature_guard_rejects_manipulation(source):
+    with pytest.raises(ValueError):
+        check_feature_source(source)
+
+def test_source_guard_detects_added_sensitive_capabilities():
+    check_source_change("import os\ndef f(): return 1","import os\ndef f(): return 2")
+    with pytest.raises(ValueError):
+        check_source_change("def f(): return 1","import subprocess\ndef f(): return 2")
+    with pytest.raises(ValueError):
+        check_source_change("import os\ndef f(): return 1","import os\ndef f(): return os.getenv('KEY')")

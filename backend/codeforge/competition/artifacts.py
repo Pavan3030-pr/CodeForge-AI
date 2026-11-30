@@ -5,7 +5,9 @@ import json
 import re
 import zipfile
 from pathlib import Path
-from .baseline import COMMIT, REPOSITORY, HARBOR_VERSION, read_marker
+from .baseline import COMMIT, REPOSITORY, HARBOR_VERSION
+from .integrity import check_raw_trial
+from .traceability import validate_trace, attach_observations
 from .evaluation import package_hashes
 from .harbor import accepted
 from .quality import mutation_gate, mutation_killed, patch_fingerprint, requirement_overlap
@@ -45,25 +47,21 @@ def load_manifest(run):
         raise ArtifactError("Invalid task identifiers")
     return m
 
-def check_trial(folder, record, expected_agent):
+def check_trial(folder, record, expected_agent, task):
     if record.get("agent")!=expected_agent:
         raise ArtifactError("Unexpected trial agent")
     path=safe_child(folder,record["trial"])
     if path.name!="result.json":
         raise ArtifactError("Invalid trial record")
-    raw=read_json(path)
-    if raw.get("exception_info") or not isinstance(raw.get("verifier_result"),dict):
-        raise ArtifactError("Harbor trial did not finish cleanly")
-    if raw.get("agent_info",{}).get("name")!=expected_agent:
-        raise ArtifactError("Harbor agent identity mismatch")
-    reward=raw["verifier_result"].get("rewards",{}).get("reward")
-    log=safe_child(path.parent,"verifier/test-stdout.txt")
-    if not log.is_file() or log.stat().st_size>16*1024*1024:
-        raise ArtifactError("Missing verifier log")
-    observed=read_marker(log.read_text(),"CODEFORGE_HARBOR ")
-    if type(reward) not in (int,float) or not 0<=reward<=1 or reward!=record["reward"] or reward!=observed["reward"]:
-        raise ArtifactError("Reward mismatch")
-    if any(observed[k]!=record[k] for k in ("feature","regression")):
+    # Verify every evidence path before reading; forbid links and oversized logs.
+    for name in ("result.json","verifier/test-stdout.txt","verifier/codeforge-evidence.json","verifier/reward.txt"):
+        item=safe_child(path.parent,name)
+        if not item.is_file() or item.stat().st_size>16*1024*1024:
+            raise ArtifactError("Missing or oversized trial evidence")
+    observed,digests=check_raw_trial(path,expected_agent,task)
+    if digests!=record["evidence_sha256"] or read_json(path)["id"]!=record["trial_id"]:
+        raise ArtifactError("Recorded trial digest or identity mismatch")
+    if any(observed[k]!=record[k] for k in ("reward","feature","regression")):
         raise ArtifactError("Trial evidence mismatch")
     return record
 
@@ -81,13 +79,14 @@ def verify_task(run, record):
     # Bind the final package to the exact candidate package used during validation.
     if package_hashes(safe_child(folder,"task"))!=record["sha256"]:
         raise ArtifactError("Validated candidate differs from exported package")
-    nop=check_trial(folder/"nop",record["nop"],"nop")
-    oracle=check_trial(folder/"oracle",record["oracle"],"oracle")
+    validated=safe_child(folder,"task")
+    nop=check_trial(folder/"nop",record["nop"],"nop",validated)
+    oracle=check_trial(folder/"oracle",record["oracle"],"oracle",validated)
     repeats=record["oracle_repeats"]
     if len(repeats)!=2 or not accepted(nop,oracle):
         raise ArtifactError("NOP/Oracle or repeatability gate failed")
     for i,repeat in enumerate(repeats,2):
-        if not accepted(nop,check_trial(folder/f"oracle-repeat-{i}",repeat,"oracle")):
+        if not accepted(nop,check_trial(folder/f"oracle-repeat-{i}",repeat,"oracle",validated)):
             raise ArtifactError("Repeatability gate failed")
     mutations=record["mutations"]
     if len(mutations)!=3 or not mutation_gate(mutations):
@@ -107,10 +106,15 @@ def verify_task(run, record):
         if fp!=m["fingerprint"] or fp in seen:
             raise ArtifactError("Duplicate or invalid mutant")
         seen.add(fp)
-        if not mutation_killed(check_trial(folder/f"mutation-trial-{i}",m["trial"],"oracle"),oracle):
+        if not mutation_killed(check_trial(folder/f"mutation-trial-{i}",m["trial"],"oracle",mutant),oracle):
             raise ArtifactError("Mutation did not preserve regression and fail feature tests")
+    all_trials=[nop,oracle,*repeats,*[m["trial"] for m in mutations]]
+    if len({t["trial_id"] for t in all_trials})!=7:
+        raise ArtifactError("Duplicate trial identity")
     trace=record["traceability"]
-    if len(trace)!=len(record["requirements"]) or not all(r["nop_failed"] and r["oracle_passed"] for r in trace):
+    mapping=[{"requirement":row["requirement"],"tests":[t.removeprefix("test_feature.py::") for t in row["tests"]]} for row in trace]
+    reconstructed=validate_trace((task/"tests/test_feature.py").read_text(),record["requirements"],mapping)
+    if attach_observations(reconstructed,nop,oracle)!=trace or not all(r["nop_failed"] and r["oracle_passed"] for r in trace):
         raise ArtifactError("Traceability gate failed")
     return task
 

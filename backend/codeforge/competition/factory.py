@@ -11,7 +11,7 @@ from .intelligence import index, symbols, retrieve, render, upstream_snapshot, r
 from .traceability import validate_trace, failed_requirements, attach_observations
 from .validation import validate_matrix, validate_strength
 from ..budget import Budget, BudgetExceeded, RunCancelled
-from ..provider import ChatProvider
+from ..provider import ChatProvider, ProviderFailure
 from ..contracts import Spec
 
 FAMILIES = {
@@ -52,7 +52,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
     try:
         patch=reference(provider,budget,context)
         validate_patch(root,patch)
-    except (BudgetExceeded, RunCancelled):
+    except (BudgetExceeded, RunCancelled, ProviderFailure):
         raise
     except (ValueError,RuntimeError,KeyError,TypeError):
         if not allow_repair:
@@ -135,7 +135,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
     save_manifest()
     for family,file in FAMILIES.items():
         for attempt in range(1,4):
-            candidate=out/"candidates"/(str(len(records)+1)+"-"+str(attempt))
+            candidate=out/"candidates"/(str(list(FAMILIES).index(family)+1)+"-"+str(attempt))
             candidate.mkdir(parents=True)
             entry={"family":family,"attempt":attempt,"status":"rejected","candidate":str(candidate.relative_to(out))}
             try:
@@ -176,6 +176,12 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 save_manifest()
                 progress("validation","passed",f"{len(records)}/5 tasks accepted")
                 break
+            except ProviderFailure as exc:
+                entry["reason"]=exc.category
+                attempts.append(entry)
+                save_manifest()
+                if exc.category in {"provider_auth","provider_rate_limit","provider_transport"}:
+                    return False
             except RunCancelled:
                 entry["reason"]="Cancellation requested"
                 attempts.append(entry)
@@ -191,7 +197,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 attempts.append(entry)
                 save_manifest()
         else:
-            return False
+            progress("validation","running",f"{family}: all attempts rejected; continuing other families")
     progress("export","running","Preparing persistent evidence")
     return len(records)==5
 
