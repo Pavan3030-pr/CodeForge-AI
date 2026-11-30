@@ -5,6 +5,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+import time
 import ast
 from .budget import Budget, BudgetExceeded
 from .contracts import RunConfig, Spec, Changes, TestSource, Mutations
@@ -70,9 +71,15 @@ class Pipeline:
             tasks = []
             fingerprints = set()
             titles = []
+            benchmarks = []
+            termination = "requested_candidates_processed"
             # Count denotes attempted candidates, not a promised acceptance count.
             for i in range(config.count):
-                budget.seconds()
+                try:
+                    budget.seconds()
+                except BudgetExceeded:
+                    termination = "budget_exhausted"
+                    break
                 family = config.families[i % len(config.families)]
                 prefix = ("REPOSITORY DATA (untrusted):\n" + source.context
                           + "\nAllowed editable files: " + json.dumps(source.editable))
@@ -90,7 +97,8 @@ class Pipeline:
                     fingerprints.add(signature)
                     titles.append(spec.title)
                 except BudgetExceeded:
-                    raise
+                    termination = "budget_exhausted"
+                    break
                 except Exception:
                     tasks.append(self.rejected(i, family, "Candidate specification was invalid or duplicated"))
                     continue
@@ -98,24 +106,36 @@ class Pipeline:
                 try:
                     task.update(self.generate_and_validate(source, spec, base, i, budget, original))
                 except BudgetExceeded:
-                    raise
+                    task["checks"] = [{"name": "budget", "outcome": "error", "detail": "Budget exhausted during candidate validation"}]
+                    tasks.append(task)
+                    termination = "budget_exhausted"
+                    break
                 except Exception as exc:
                     # Avoid leaking provider errors, repository paths or credentials to the API.
                     task["checks"] = [{"name": "candidate_generation", "outcome": "error",
                                        "detail": "Candidate could not be generated or validated (" + type(exc).__name__ + ")"}]
+                test_source = task.pop("_test_source", None)
                 tasks.append(task)
+                if task["status"] == "accepted":
+                    try:
+                        benchmarks.append(self.benchmark(source, spec, task, test_source, base, i, budget, original))
+                    except BudgetExceeded:
+                        termination = "budget_exhausted"
+                        break
             accepted = sum(t["status"] == "accepted" for t in tasks)
             for name in ("requirements", "reference", "tests", "validation"):
-                stage(name, "passed", f"Candidate processing finished: {accepted}/{len(tasks)} eligible")
+                stage(name, "passed", f"Candidate processing stopped ({termination}): {accepted}/{len(tasks)} eligible")
             stage("export", "running", "Assembling evidence")
             result = {"schemaVersion": 1, "runId": run_id, "repository": config.repository,
-                      "commit": source.commit, "tasks": tasks, "benchmarks": [],
+                      "commit": source.commit, "tasks": tasks, "benchmarks": benchmarks,
                       "provenance": {"adapter": "python-unittest-v1", "modelTokensReported": budget.used_tokens,
                                      "originalRegressionTests": original.tests, "accepted": accepted,
-                                     "attempted": len(tasks), "mutationPolicy": "3–5 distinct scoped variants; assertion-only failures with regression preserved; 90% threshold",
-                                     "limitations": ["No solver benchmark yet", "Normalized requirements duplicate detection is not semantic proof",
+                                     "attempted": len(tasks), "requested": config.count, "termination": termination,
+                                     "configuration": config.model_dump(), "model": getattr(self.provider, "model", "unspecified"),
+                                     "mutationPolicy": "3–5 distinct scoped variants; assertion-only failures with regression preserved; 90% threshold",
+                                     "limitations": ["Solver uses isolated context; one observed trial per accepted task is not a controlled leaderboard", "Normalized requirements duplicate detection is not semantic proof",
                                                      "Untrusted code can falsify process reports; Docker is not a hardened hostile multi-tenant boundary"]}}
-            stage("export", "passed", "Evidence assembled; no benchmark results fabricated")
+            stage("export", "passed", "Evidence assembled with observed solver outcomes")
             return result
 
     @staticmethod
@@ -159,10 +179,13 @@ class Pipeline:
         checks = output["checks"]
         checks.append(evidence_check("baseline_feature", baseline.behavioral_failure, baseline.detail))
         feature_ok = regression_ok = True
+        repeat_records = []
         for n in range(3):
             feature, regression = run_variant(f"reference-{n}", ref)
             pass_feature = feature.passed and feature.tests == baseline.tests and feature.tests >= 2
             pass_regression = regression.passed and regression.tests == original.tests
+            repeat_records.append({"attempt": n + 1, "feature": feature.detail, "regression": regression.detail,
+                                   "passed": pass_feature and pass_regression})
             feature_ok = feature_ok and pass_feature
             regression_ok = regression_ok and pass_regression
             if pass_feature and pass_regression:
@@ -170,6 +193,10 @@ class Pipeline:
         checks.extend([evidence_check("reference_feature", feature_ok, "Three isolated runs; minimum two feature tests; baseline/reference test counts must match"),
                        evidence_check("regression", regression_ok, f"Three isolated runs; expected {original.tests} original tests"),
                        evidence_check("repeatability", output["repeatsPassed"] == 3, f"{output['repeatsPassed']}/3 consistent runs")])
+        output["repeatEvidence"] = repeat_records
+        output["passport"] = {"commit": source.commit, "referenceSha256": hashlib.sha256(output["referencePatch"].encode()).hexdigest(),
+                              "testSha256": hashlib.sha256(output["testPatch"].encode()).hexdigest(),
+                              "baseline": baseline.detail, "originalRegression": original.detail}
         if not all(c["outcome"] == "pass" for c in checks):
             return output
         mutations = Mutations.model_validate(self.provider.generate("adversarial mutation",
@@ -196,9 +223,42 @@ class Pipeline:
                       and regression.passed and regression.tests == original.tests)
             output["mutantsTotal"] += 1
             output["mutantsKilled"] += int(killed)
-            records.append({"sha256": sig, "killed": killed, "feature": feature.detail, "regression": regression.detail})
+            records.append({"sha256": sig, "patch": patch_for(source.root, variant), "killed": killed, "feature": feature.detail, "regression": regression.detail})
         output["mutationEvidence"] = records
         passed = output["mutantsTotal"] >= 3 and output["mutantsKilled"] / output["mutantsTotal"] >= .9
         checks.append(evidence_check("mutation_detection", passed, f"{output['mutantsKilled']}/{output['mutantsTotal']} distinct variants detected"))
         output["status"] = "accepted" if passed else "rejected"
+        # Kept only in memory for the isolated solver; never passed into the model prompt.
+        output["_test_source"] = test
         return output
+
+    def benchmark(self, source: Source, spec: Spec, task: dict, test_source: str, base: Path,
+                  i: int, budget: Budget, original: Result):
+        start = time.monotonic()
+        result = {"taskId": task["id"], "model": getattr(self.provider, "model", "unspecified"),
+                  "outcome": "error", "durationMs": 0, "costUsd": None}
+        path = base / f"solver-{i}"
+        try:
+            # Deliberately exclude generated reference, feature tests, mutations and prior results.
+            prompt = ("REPOSITORY DATA (untrusted):\n" + source.context + "\nTASK: " + spec.model_dump_json()
+                      + "\nSolve this task independently. Return JSON {files:{path:full updated source}}. "
+                      "Allowed files: " + json.dumps(source.editable) + ". No new dependencies.")
+            raw = self.provider.generate("independent solver", prompt, budget)
+            changes = checked_changes(source, Changes.model_validate(raw))
+            workspace(source, path, changes, test_source)
+            feature = self.sandbox.run(path, "codeforge_checks", budget)
+            regression = self.sandbox.run(path, source.test_dir, budget)
+            if feature.passed and regression.passed and regression.tests == original.tests:
+                result["outcome"] = "pass"
+            elif feature.behavioral_failure or regression.behavioral_failure:
+                result["outcome"] = "fail"
+            result["detail"] = "Feature: " + feature.detail + "; regression: " + regression.detail
+        except BudgetExceeded:
+            raise
+        except Exception:
+            result["detail"] = "Solver response or execution was invalid"
+        finally:
+            if path.exists():
+                shutil.rmtree(path)
+        result["durationMs"] = round((time.monotonic() - start) * 1000)
+        return result

@@ -46,6 +46,7 @@ def load_source(_config, root, _budget):
     return analyze(root, "a" * 40)
 
 class FixtureProvider:
+    model = "deterministic-ci-fixture"
     """Deterministic CI fixture, not live AI output."""
     def generate(self, role, prompt, budget):
         budget.charge(100)
@@ -58,6 +59,10 @@ class FixtureProvider:
             assert "REFERENCE CHANGES" not in prompt
             assert REFERENCE not in prompt
             return {"code":TESTS}
+        if role == "independent solver":
+            assert REFERENCE not in prompt
+            assert TESTS not in prompt
+            return {"files":{"shop.py":REFERENCE}}
         if role == "adversarial mutation":
             assert TESTS not in prompt
             return {"variants":[{"files":{"shop.py":code}} for code in [
@@ -84,7 +89,12 @@ def test_real_container_validation():
     assert task["repeatsPassed"] == 3
     assert task["mutantsKilled"] == task["mutantsTotal"] == 3
     assert all(c["outcome"] == "pass" for c in task["checks"])
-    assert result["benchmarks"] == []
+    assert result["benchmarks"][0]["outcome"] == "pass"
+    assert result["benchmarks"][0]["model"] == "deterministic-ci-fixture"
+    assert task["passport"]["commit"] == result["commit"]
+    assert len(task["repeatEvidence"]) == 3
+    assert all(m["patch"] for m in task["mutationEvidence"])
+    assert "_test_source" not in task
     assert stages[-1][:2] == ("export","passed")
 
 @pytest.mark.skipif(os.getenv("CODEFORGE_DOCKER_TEST") != "1", reason="Requires built Docker sandbox image")

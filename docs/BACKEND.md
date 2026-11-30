@@ -4,7 +4,7 @@
 
 FastAPI -> bounded single-worker queue -> Git snapshot -> AST context -> requirements agent -> reference agent and independent test agent -> restricted Docker validation -> mutation checks -> SQLite evidence.
 
-The initial adapter supports public GitHub Python repositories with dependency-free, unittest-compatible tests in tests/ or test/. It deliberately rejects unsupported sources. It does not install arbitrary dependencies. Java/Node adapters, solver benchmarking, official submission packaging, semantic deduplication, stronger adversarial integrity, and production multi-tenant infrastructure are separate milestones.
+The initial adapter supports public GitHub Python repositories with dependency-free, unittest-compatible tests in tests/ or test/. It deliberately rejects unsupported sources. It does not install arbitrary dependencies. Java/Node adapters, multi-model controlled comparisons, official submission packaging, semantic deduplication, stronger adversarial integrity, and production multi-tenant infrastructure are separate milestones.
 
 ## Local setup
 
@@ -32,7 +32,7 @@ The provider uses an OpenAI-compatible chat completions endpoint with reported t
 CODEFORGE_DOCKER_TEST=1 pytest -q
 ```
 
-The deterministic integration fixture executes original regression tests, independent behavioral tests, three reference repetitions, and three incorrect implementations in real containers. This is a test of orchestration and validation, not a claim of live model quality. Live model calls require credentials. Evidence benchmarks remain empty until a genuine solver benchmark exists.
+The deterministic integration fixture executes original regression tests, independent behavioral tests, three reference repetitions, and three incorrect implementations in real containers. This is a test of orchestration and validation, not a claim of live model quality. Live model calls require credentials. A separate solver prompt sees only the original repository and requirements. Its attempted solution is tested against the same feature and regression suites, and recorded as an observed benchmark result. The CI fixture uses deterministic answers, not a live model. Each accepted task includes patch hashes, repeat observations and mutation patches; budget exhaustion stops additional work and retains completed records.
 
 ## Security boundary
 
