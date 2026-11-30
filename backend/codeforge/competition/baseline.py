@@ -13,7 +13,7 @@ LICENSE = "BSD-3-Clause"
 HARBOR_VERSION = "0.25.0"
 IMAGE = "codeforge-click:8.5.1"
 
-DOCKERFILE = f"""FROM python:3.12-slim
+DOCKERFILE = f"""FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates less && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN git init && git remote add origin {REPOSITORY} && git fetch --depth=1 origin {COMMIT} && git checkout --detach FETCH_HEAD && test "$(git rev-parse HEAD)" = "{COMMIT}"
