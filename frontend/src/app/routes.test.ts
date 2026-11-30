@@ -1,0 +1,1 @@
+import {describe,it,expect} from "vitest";import {readRoute,href} from "./routes";describe("routes",()=>{it("resolves valid routes",()=>expect(readRoute("#/validation")).toBe("validation"));it("handles unknown routes",()=>expect(readRoute("#/bad")).toBe("home"));it("links home",()=>expect(href("home")).toBe("#/"));});

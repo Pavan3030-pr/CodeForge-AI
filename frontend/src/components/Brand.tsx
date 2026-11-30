@@ -1,0 +1,1 @@
+export function Brand(){return <span className="brand"><span className="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M6 10 16 4l10 6v12l-10 6-10-6V10Zm0 0 10 6 10-6M16 16v12M11 13l10-6" stroke="currentColor" strokeWidth="1.8"/></svg></span>codeforge<span className="brand-dot">.</span></span>}

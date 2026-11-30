@@ -1,0 +1,16 @@
+import {useEffect,useState} from "react";
+import {LayoutGrid,GitBranch,Workflow,FlaskConical,Boxes,Package,Menu,X,ArrowUpRight} from "lucide-react";
+import {Brand} from "../components/Brand";
+import {Landing} from "../pages/Landing";
+import {Repositories} from "../pages/Repositories";
+import {Workspace} from "../pages/Workspace";
+import {readRoute,href,type Route} from "./routes";
+import {loadDrafts,saveDrafts,type Draft} from "../features/repositories/model";
+const nav=[{route:"workspace",title:"Overview",icon:LayoutGrid},{route:"repositories",title:"Repositories",icon:GitBranch},{route:"factory",title:"Task factory",icon:Workflow},{route:"validation",title:"Validation lab",icon:FlaskConical},{route:"benchmarks",title:"Benchmarks",icon:Boxes},{route:"exports",title:"Submission",icon:Package}] as const;
+const pending={factory:"Repository analysis, generation worker and AI gateway",validation:"Isolated execution worker and native test adapters",benchmarks:"Verified tasks and isolated model evaluation",exports:"Validated artifacts and official submission schema"};
+export function App(){const [route,setRoute]=useState<Route>(()=>readRoute(location.hash));const [drafts,setDrafts]=useState(()=>{try{return loadDrafts(localStorage)}catch{return []}});const [menu,setMenu]=useState(false);const [error,setError]=useState("");
+useEffect(()=>{const update=()=>{setRoute(readRoute(location.hash));setMenu(false);window.scrollTo(0,0)};window.addEventListener("hashchange",update);return()=>window.removeEventListener("hashchange",update)},[]);
+function change(d:Draft[]){setDrafts(d);try{saveDrafts(localStorage,d);setError("")}catch{setError("Browser storage unavailable. Changes will be lost on refresh.")}}
+if(route==="home")return <Landing/>;
+const title=nav.find(n=>n.route===route)?.title;
+return <div className="shell"><aside className={"sidebar"+(menu?" open":"")}><a href="#/" aria-label="CodeForge home"><Brand/></a><p className="eyebrow nav-caption">WORKSPACE</p><nav aria-label="Workspace navigation">{nav.map(n=><a href={href(n.route)} key={n.route} aria-current={route===n.route?"page":undefined}><n.icon size={19}/>{n.title}</a>)}</nav><div className="sidebar-footer"><span className="eyebrow">DEVELOPMENT PREVIEW</span><p>Backend not connected</p><a href="#/">Product home <ArrowUpRight size={15}/></a></div></aside><div className="body"><header className="topbar"><button className="icon-button mobile-menu" aria-label={menu?"Close menu":"Open menu"} aria-expanded={menu} onClick={()=>setMenu(!menu)}>{menu?<X/>:<Menu/>}</button><span>Workspace / {title}</span><span className="local">Local workspace</span></header><main className="content">{error&&<p className="error" role="alert">{error}</p>}{route==="workspace"?<Workspace drafts={drafts}/>:route==="repositories"?<Repositories drafts={drafts} onChange={change}/>:<><div className="page-heading"><p className="eyebrow">ENGINE STATUS</p><h1>{title}</h1></div><section className="panel"><h2>Execution not available yet</h2><p className="muted">Integration prerequisites: {pending[route]}.</p><p className="muted">No simulated results are displayed.</p><a className="button secondary" href="#/repositories">Manage repository drafts</a></section></>}</main><footer className="workspace-footer">CodeForge AI · Frontend foundation v0.1</footer></div></div>}
