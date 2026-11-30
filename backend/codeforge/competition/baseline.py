@@ -1,0 +1,84 @@
+"""Competition source lock and native Click test environment."""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+REPOSITORY = "https://github.com/pallets/click"
+COMMIT = "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1"
+TAG = "8.5.1"
+LICENSE = "BSD-3-Clause"
+HARBOR_VERSION = "0.25.0"
+IMAGE = "codeforge-click:8.5.1"
+
+DOCKERFILE = f"""FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+RUN git init && git remote add origin {REPOSITORY} && git fetch --depth=1 origin {COMMIT} && git checkout --detach FETCH_HEAD && test "$(git rev-parse HEAD)" = "{COMMIT}"
+RUN python -m pip install --no-cache-dir flit_core==3.12.0 pytest==9.0.2 pluggy==1.6.0 iniconfig==2.3.0 packaging==26.0 pygments==2.20.0 && python -m pip install --no-build-isolation --no-deps -e .
+ENV PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+"""
+
+def command(args, *, cwd=None, timeout=180, log=None):
+    # Never use a shell or interpolate model-generated text into commands.
+    env = {k:v for k,v in os.environ.items() if k in {
+        "PATH","HOME","USER","TMPDIR","TEMP","TMP","DOCKER_HOST","DOCKER_CONTEXT",
+        "XDG_CONFIG_HOME","SYSTEMROOT","LANG","LC_ALL","VIRTUAL_ENV","TERM"}}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True,
+                            errors="replace", timeout=timeout)
+    if log is not None:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
+    return result
+
+def checked(args, **kwargs):
+    result = command(args, **kwargs)
+    if result.returncode:
+        raise RuntimeError(f"{args[0]} failed (exit {result.returncode}); see execution log")
+    return result.stdout.strip()
+
+def verify_clone(path: Path):
+    path = path.resolve()
+    origin = checked(["git","remote","get-url","origin"], cwd=path)
+    if origin.rstrip("/").removesuffix(".git") != REPOSITORY:
+        raise ValueError("Only the official Click source is permitted")
+    if checked(["git","rev-parse","HEAD"], cwd=path) != COMMIT:
+        raise ValueError("Wrong baseline commit")
+    if checked(["git","status","--porcelain","--untracked-files=all"], cwd=path):
+        raise ValueError("Source worktree must be clean")
+    return path
+
+def prepare_clone(path: Path):
+    if not path.exists():
+        path.mkdir(parents=True)
+        checked(["git","init"], cwd=path)
+        checked(["git","remote","add","origin",REPOSITORY], cwd=path)
+        checked(["git","fetch","--depth=1","origin",COMMIT], cwd=path)
+        checked(["git","checkout","--detach","FETCH_HEAD"], cwd=path)
+    return verify_clone(path)
+
+def read_marker(text, marker="CODEFORGE_PYTEST "):
+    records = [json.loads(line[len(marker):]) for line in text.splitlines() if line.startswith(marker)]
+    if len(records) != 1:
+        raise ValueError("Missing or ambiguous pytest evidence")
+    return records[0]
+
+def run_baseline(root: Path, out: Path):
+    from .packaging import RUNNER
+    verify_clone(root)
+    out.mkdir(parents=True, exist_ok=True)
+    context = out / "baseline-environment"
+    context.mkdir(exist_ok=True)
+    (context/"Dockerfile").write_text(DOCKERFILE)
+    checked(["docker","build","-t",IMAGE,str(context)], timeout=600, log=out/"baseline-build.log")
+    script = out/"baseline-runner.py"
+    script.write_text(RUNNER)
+    result = command(["docker","run","--rm","--network","none","--memory","2g","--cpus","2",
+                      "--mount",f"type=bind,source={script.resolve()},target=/runner.py,readonly",
+                      IMAGE,"python","/runner.py","tests"], timeout=300,log=out/"baseline-tests.log")
+    record = read_marker(result.stdout)
+    if result.returncode or record["exit"] != 0 or not record["ids"] or record["failed"] or record["invalid"]:
+        raise RuntimeError("Pinned baseline did not pass its native pytest suite")
+    (out/"baseline.json").write_text(json.dumps({"commit":COMMIT,"repository":REPOSITORY,**record},indent=2))
+    return record["ids"]
