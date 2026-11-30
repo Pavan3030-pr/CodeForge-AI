@@ -289,3 +289,21 @@ def test_recovery_rejects_special_file(tmp_path):
     os.mkfifo(source/"pipe")
     with pytest.raises(ValueError,match="special file"):
         recovery.copy_evidence(source,tmp_path/"target",lambda:None)
+
+def test_harbor_uses_fixed_host_isolation_overlay(tmp_path,monkeypatch):
+    task=tmp_path/"task"
+    task.mkdir()
+    out=tmp_path/"out"
+    monkeypatch.setattr(h,"version",lambda n:b.HARBOR_VERSION)
+    monkeypatch.setattr(h,"cleanup_trial",lambda *args:None)
+    def command(args,**kwargs):
+        path=Path(args[args.index("--extra-docker-compose")+1])
+        assert path==out/"codeforge-isolation.yaml"
+        content=path.read_text()
+        assert content==h.ISOLATION_OVERLAY
+        for setting in ("network_mode: none","privileged: false","- ALL","no-new-privileges:true","pids_limit: 256"):
+            assert setting in content
+        return subprocess.CompletedProcess([],1,"","")
+    monkeypatch.setattr(h,"command",command)
+    with pytest.raises(RuntimeError,match="invocation failed"):
+        h.run_trial(task,"nop",out)

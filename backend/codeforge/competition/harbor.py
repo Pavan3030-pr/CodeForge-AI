@@ -7,6 +7,25 @@ from pathlib import Path
 from .baseline import HARBOR_VERSION, command
 from .integrity import check_raw_trial
 
+# Host-owned overlay, not derived from generated code or task metadata.
+# Harbor 0.25 supports --extra-docker-compose; main uses a separate no-network
+# namespace even when Harbor starts its own network-policy sidecar.
+ISOLATION_OVERLAY = """services:
+  main:
+    network_mode: none
+    privileged: false
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: "4m"
+        max-file: "2"
+"""
+
 def cleanup_trial(out, task_name):
     """Harbor 0.25.0 uses <trial_name>__env as its Compose project.
     Only exact trial directories created inside this invocation are eligible.
@@ -38,9 +57,11 @@ def run_trial(task:Path, agent:str, out:Path, timeout=1000):
     if agent not in {"nop","oracle"}:
         raise ValueError("Unsupported validation agent")
     out.mkdir(parents=True,exist_ok=False)
+    isolation=out/"codeforge-isolation.yaml"
+    isolation.write_text(ISOLATION_OVERLAY)
     try:
         result = command(["harbor","run","-p",str(task.resolve()),"-a",agent,"-k","1",
-                          "-o",str(out.resolve()),"--no-delete","-y"],timeout=timeout,log=out/"cli.log")
+                          "-o",str(out.resolve()),"--extra-docker-compose",str(isolation.resolve()),"--no-delete","-y"],timeout=timeout,log=out/"cli.log")
     finally:
         cleanup_trial(out,task.name)
     if result.returncode:
