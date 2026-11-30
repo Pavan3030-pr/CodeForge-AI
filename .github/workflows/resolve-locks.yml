@@ -24,8 +24,9 @@ jobs:
         run: |
           python -m pip install uv==0.9.18
           printf 'harbor==0.25.0\n' > harbor.in
-          uv pip compile pyproject.toml --extra test --universal --python-version 3.12 --no-annotate --no-header --output-file requirements-test.lock
-          uv pip compile pyproject.toml harbor.in --extra test --universal --python-version 3.12 --no-annotate --no-header --output-file requirements-harbor.lock
+          printf 'setuptools>=75\nwheel\n' > build.in
+          uv pip compile pyproject.toml build.in --extra test --universal --python-version 3.12 --generate-hashes --no-annotate --no-header --output-file requirements-test.hashed.lock
+          uv pip compile pyproject.toml build.in harbor.in --extra test --universal --python-version 3.12 --generate-hashes --no-annotate --no-header --output-file requirements-harbor.hashed.lock
       - name: Resolve npm lock
         working-directory: frontend
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
@@ -39,7 +40,7 @@ jobs:
           python - <<'PY'
           import json,hashlib
           from pathlib import Path
-          for name in ("backend/requirements-test.lock","backend/requirements-harbor.lock","frontend/package-lock.json","image-digest.txt"):
+          for name in ("backend/requirements-test.hashed.lock","backend/requirements-harbor.hashed.lock","frontend/package-lock.json","image-digest.txt"):
               data=Path(name).read_text()
               print("LOCK_BEGIN "+name+" "+hashlib.sha256(data.encode()).hexdigest())
               for i in range(0,len(data),2000):
@@ -50,8 +51,8 @@ jobs:
         with:
           name: candidate-locks
           path: |
-            backend/requirements-test.lock
-            backend/requirements-harbor.lock
+            backend/requirements-test.hashed.lock
+            backend/requirements-harbor.hashed.lock
             frontend/package-lock.json
             image-digest.txt
             image-inspect.txt
