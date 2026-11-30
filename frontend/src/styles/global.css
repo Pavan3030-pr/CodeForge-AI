@@ -85,3 +85,5 @@ input::placeholder{color:#6b5a4a;opacity:1}.brand-dot{color:#943b23}.eyebrow,.mi
  .evidence-metrics span,.evidence-metrics small{font-size:11px;overflow-wrap:break-word}
  .evidence-metrics strong{font-size:26px}
 }
+
+.editorial .closing p:not(.eyebrow){color:#62584f}
