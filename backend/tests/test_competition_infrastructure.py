@@ -15,6 +15,7 @@ from codeforge.competition import policy as p, process as proc, packaging as pac
 from codeforge.competition import intelligence as i, traceability as tr, validation as v
 from codeforge.budget import Budget
 from test_competition import observation, CODE, REQ, MAP
+from test_competition_boundaries import trial
 
 @pytest.fixture
 def raw_trial(tmp_path):
