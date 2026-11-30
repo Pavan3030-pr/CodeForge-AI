@@ -1,7 +1,7 @@
 name: Five-package Harbor integration
 on:
   push:
-    paths: ['backend/codeforge/competition/**','backend/scripts/five_fixture.py','backend/scripts/assemble_five_fixture.py','backend/scripts/seed_browser_fixture.py','frontend/**','.github/workflows/five-package-ci.yml']
+    paths: ['backend/codeforge/competition/**','backend/scripts/five_fixture.py','backend/scripts/assemble_five_fixture.py','backend/scripts/seed_browser_fixture.py','backend/scripts/runtime_security.py','frontend/**','.github/workflows/five-package-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,7 +42,7 @@ jobs:
   assemble:
     needs: shard
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
@@ -51,12 +51,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -e '.[test]'
+      - run: python -m pip install -e '.[test]' 'harbor==0.25.0'
       - uses: actions/download-artifact@v4
         with:
           pattern: five-fixture-*
           path: backend/fixture-downloads
       - run: python scripts/assemble_five_fixture.py
+      - run: python scripts/runtime_security.py
       - run: python scripts/seed_browser_fixture.py
       - uses: actions/setup-node@v4
         with:
@@ -76,9 +77,12 @@ jobs:
           for i in {1..30}; do curl -fsS http://127.0.0.1:8000/api/v1/health && break; sleep 1; done
           npx playwright test e2e/real-api.spec.ts
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: five-package-fixture-verified
           path: |
+            backend/runtime-security/runtime-report.json
+            backend/runtime-security/trial/cli.log
             backend/five-fixture-verified/integration-report.json
             backend/five-fixture-verified/integration-fixtures-NOT-FOR-SUBMISSION.zip
           retention-days: 7

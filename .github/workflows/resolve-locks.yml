@@ -1,0 +1,58 @@
+name: Resolve reproducible dependency inputs
+on:
+  push:
+    paths: ['.github/workflows/resolve-locks.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve exact portable Python dependency sets
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.9.18
+          printf 'harbor==0.25.0\n' > harbor.in
+          uv pip compile pyproject.toml --extra test --universal --python-version 3.12 --no-annotate --no-header --output-file requirements-test.lock
+          uv pip compile pyproject.toml harbor.in --extra test --universal --python-version 3.12 --no-annotate --no-header --output-file requirements-harbor.lock
+      - name: Resolve npm lock
+        working-directory: frontend
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Record multi-architecture Python image digest
+        run: |
+          docker buildx imagetools inspect python:3.12-slim | tee image-inspect.txt
+          awk '/^Digest:/ {print $2; exit}' image-inspect.txt > image-digest.txt
+          grep -Ex 'sha256:[0-9a-f]{64}' image-digest.txt
+      - name: Emit reproducible lock candidates
+        run: |
+          python - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          for name in ("backend/requirements-test.lock","backend/requirements-harbor.lock","frontend/package-lock.json","image-digest.txt"):
+              data=Path(name).read_text()
+              print("LOCK_BEGIN "+name+" "+hashlib.sha256(data.encode()).hexdigest())
+              for i in range(0,len(data),2000):
+                  print("LOCK_PART "+json.dumps(data[i:i+2000],ensure_ascii=True))
+              print("LOCK_END "+name)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-locks
+          path: |
+            backend/requirements-test.lock
+            backend/requirements-harbor.lock
+            frontend/package-lock.json
+            image-digest.txt
+            image-inspect.txt
+          retention-days: 7
