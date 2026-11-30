@@ -15,9 +15,12 @@ Configure the authorized model endpoint, model and key in the process environmen
 ```sh
 python -m codeforge.competition generate --source ../work/click --out ../work/run-001
 ```
-Output directories must be new for generation. Each family has up to three candidate attempts. A failed candidate is retained with its logs; only validated tasks are copied into tasks/. No manual smoke fixture is eligible for submission. The factory requires actual Harbor NOP reward zero, Oracle reward one, passing existing regression tests, and a repeated Oracle validation. This is an initial competition path; semantic novelty verification, mutation checks, UI integration, independent security review and actual five-task live execution remain release blockers. The manifest readiness field only describes five matrix-validated packages, not full competition eligibility.
+Output directories must be new for generation. Each family has up to three candidate attempts. A failed candidate is retained with its logs; only validated tasks are copied into tasks/. No manual smoke fixture is eligible for submission. The factory requires actual Harbor NOP reward zero, Oracle reward one, passing existing regression tests, and two additional Oracle repetitions (three total). This is an initial competition path; semantic novelty verification, UI integration, independent security review and actual five-task live execution remain release blockers. The manifest distinguishes matrix-and-mutation readiness from submission readiness; it never asserts full eligibility automatically.
 
 Do not expose the local backend publicly or use it to run arbitrary hostile source. Harbor retains containers per organizer commands; review and remove test containers after completion. The image base tag and system package resolution are not yet content-addressed.
 
 ## Baseline environment correction
 The initial CI run exposed 24 pager assertions caused by a missing `less` system dependency in the container. Install `less` in the shared environment; do not modify Click or exclude its tests. Baseline logs and the observed inventory are retained even if the gate fails. Platform skips and expected failures are tracked as non-passing outcomes, never counted as successful tests.
+
+## Adversarial validation
+Each candidate must pass three Oracle trials and have three distinct plausible incorrect implementation patches detected by the feature suite while preserving existing regressions. Failed candidates and mutation observations are retained. Retries use previous rejection summaries; lexical overlap is a screening heuristic, not semantic novelty proof. Live provider quality and actual five-task production remain unverified.
