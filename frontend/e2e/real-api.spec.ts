@@ -7,11 +7,13 @@ test("real FastAPI serves five independently executed Harbor fixture packages",a
  await page.goto("/#/factory");
  await page.getByRole("button",{name:"Check connection & history"}).click();
  await expect(page.getByText("Competition backend connected · provider credentials missing")).toBeVisible();
+ const post=await page.evaluate(async()=>{const r=await fetch("/api/v1/runs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});return r.status;});expect(post).toBe(422); // actual preview-origin request must reach API validation, not 403
  await page.getByRole("button",{name:"Open run",exact:true}).click();
  await page.getByRole("button",{name:"Refresh status"}).click();
  await expect(page.getByText("Backend status: completed",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Fetch evidence"}).click();
  await expect(page.getByText("Evidence received. Open Validation lab to inspect.")).toBeVisible();
+ await expect(page.getByText("Integration fixture only",{exact:true})).toBeVisible();
  await page.evaluate(()=>{location.hash="#/validation"});
  await page.getByRole("button",{name:"Verify packages"}).click();
  await expect(page.getByText("5/5",{exact:true})).toBeVisible();

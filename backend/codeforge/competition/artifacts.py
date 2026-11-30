@@ -211,7 +211,7 @@ def passport(run,task_id):
         raise KeyError("Task not found")
     verify_task(run,rec)
     return {"repository":REPOSITORY,"commit":COMMIT,"harborVersion":HARBOR_VERSION,"model":m.get("model"),
-            "upstreamCommit":m.get("upstream_commit"),"packageVerified":True,**rec}
+            "upstreamCommit":m.get("upstream_commit"),"packageVerified":True,"fixtureOnly":m.get("fixture_only",False),**rec}
 
 def evidence(run,run_id):
     m=load_manifest(run)
@@ -239,7 +239,7 @@ def evidence(run,run_id):
     return {"schemaVersion":1,"runId":run_id,"repository":REPOSITORY,"commit":COMMIT,"tasks":tasks,
             "benchmarks":[],"provenance":{"adapter":"click-harbor-0.25.0","model":m.get("model"),
             "accepted":len(tasks),"attempts":len(m.get("attempts",[])),"tokensReported":m.get("tokens_reported",0),
-            "submissionReady":False}}
+            "fixtureOnly":m.get("fixture_only",False),"submissionReady":False}}
 
 def archive(run,task_id=None):
     m=load_manifest(run)

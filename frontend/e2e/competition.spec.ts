@@ -17,14 +17,14 @@ test("competition run uses pinned contract, history and recovery",async({page})=
  await page.getByRole("button",{name:"Check connection & history"}).click();
  await expect(page.getByText("Competition backend connected · provider configured")).toBeVisible();
  await expect(page.getByRole("region",{name:"Run history"})).toBeVisible();
- await page.getByRole("button",{name:"Start run"}).click();
+ await expect(page.getByRole("button",{name:"Start run"})).toBeDisabled();await page.getByLabel("Authorize this run and its provider budget").check();await page.getByRole("button",{name:"Start run"}).click();
  await page.getByRole("button",{name:"Refresh status"}).click();
  await page.getByText("Execution event history (1)").click();
  await expect(page.getByText("Baseline verified",{exact:true})).toBeVisible();
  await page.getByLabel("Confirm cancellation").check();
  await page.getByRole("button",{name:"Cancel run",exact:true}).click();
  await expect(page.getByText("Backend status: cancelled",{exact:true})).toBeVisible();
- await page.getByRole("button",{name:"Resume verified checkpoints"}).click();
+ await expect(page.getByRole("button",{name:"Resume verified checkpoints"})).toBeDisabled();await page.getByLabel("Authorize another run with the original budget").check();await page.getByRole("button",{name:"Resume verified checkpoints"}).click();
  await expect(page.getByText("Run "+child,{exact:true})).toBeVisible();
 });
 test("server verified package and passport, download and rejection",async({page})=>{
