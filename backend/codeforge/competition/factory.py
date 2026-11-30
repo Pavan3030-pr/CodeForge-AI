@@ -46,19 +46,25 @@ def repair_target(nop,oracle):
         return "reference"
     return "reject"
 
-def build_candidate(root,candidate,provider,budget,spec,context,baseline):
+def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_repair=True):
     try:
         patch=reference(provider,budget,context)
         validate_patch(root,patch)
+    except BudgetExceeded:
+        raise
     except (ValueError,RuntimeError,KeyError,TypeError):
+        if not allow_repair:
+            raise
         patch=reference(provider,budget,context,"Previous patch was invalid or out of scope. Generate a valid git diff against the supplied baseline.")
         validate_patch(root,patch)
     try:
         tests,trace=independent_tests(provider,budget,context,spec.requirements)
     except (ValueError,KeyError,TypeError,SyntaxError):
+        if not allow_repair:
+            raise
         tests,trace=independent_tests(provider,budget,context,spec.requirements,"Previous test syntax or requirement mapping was invalid; correct it.")
     repairs=[]
-    for iteration in (0,1):
+    for iteration in range(2 if allow_repair else 1):
         folder=candidate/f"validation-{iteration}"
         folder.mkdir()
         task=folder/"task"
@@ -74,7 +80,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline):
             return task,{"sha256":hashes,"nop":nop,"oracle":oracle,"oracle_repeats":repeats,"mutations":mutations,
                 "traceability":attach_observations(trace,nop,oracle),"repairs":repairs,
                 "validation_dir":str(folder.relative_to(candidate)), "first_matrix_passed":iteration==0}
-        if iteration:
+        if iteration or not allow_repair:
             break
         target=repair_target(nop,oracle)
         repairs.append({"target":target,"nop_reward":nop["reward"],"oracle_reward":oracle["reward"]})

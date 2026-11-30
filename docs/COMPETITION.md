@@ -35,3 +35,9 @@ python -m codeforge.competition benchmark --source ../work/click --run ../work/r
 python -m codeforge.competition compare --run ../work/run-001 --out ../work/comparison-001
 ```
 Each solver receives the public instruction and original repository excerpts only. Its patch is validated and applied by Harbor's oracle harness in a copy of the task package, preserving original verification tests. This evaluates a stateless patch-generation model, not a native interactive Harbor agent. All model/task/repetition combinations have the same configured per-attempt budget. Failed solutions and infrastructure errors are separate; missing monetary usage remains null. Difficulty is an empirical pass-rate label, only assigned with at least six valid attempts across two models and no errors. It is not a standardized difficulty estimate. The comparison command audits the first candidate matrix versus final gated acceptance on the same attempted candidates; this is not an independent equal-budget comparison. The real CI fixture uses deterministic providers and is not evidence of live model performance.
+
+### Controlled policy experiment
+```sh
+python -m codeforge.competition experiment --source ../work/click --run ../work/run-001 --out ../work/policy-001 --tokens 100000 --seconds 1800
+```
+This separate experiment compares single-attempt generation with bounded repair on the same previously accepted public specs and model, equal per-candidate resource caps, alternating policy order, and identical actual Harbor final gates. It records acceptance, rejection, errors, consumed tokens and elapsed time. Selection bias and the small sample are explicitly disclosed. It does not claim the full discovery pipeline has been independently compared. Live execution needs credentials. USD usage is recorded only when the provider explicitly reports USD cost, not inferred from token counts.

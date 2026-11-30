@@ -215,3 +215,69 @@ def compare_generation(run):
             "attempts":len(first),"first_matrix_observed":len(observed),
             "first_matrix_passed":sum(r["matrix_passed"] for r in observed),
             "final_accepted":sum(r["final_accepted"] for r in first),"records":first}
+
+def compare_policies(root, run, out, provider, tokens=100000, seconds=1800):
+    """Equal-cap, paired comparison on previously generated public specs.
+
+    Measures bounded repair vs single-attempt generation, not the entire
+    discovery pipeline. Previously accepted specs introduce selection bias.
+    Both policies use identical strength gates and no previous patch/test input.
+    """
+    from .factory import build_candidate, FAMILIES
+    from .baseline import run_baseline
+    from ..contracts import Spec
+    verify_clone(root)
+    manifest=json.loads((run/"manifest.json").read_text())
+    if manifest["base_commit"]!=COMMIT or manifest["repository"]!=REPOSITORY:
+        raise ValueError("Wrong experiment source")
+    specs=[(r["task"],Spec.model_validate({k:r[k] for k in ("title","family","difficulty","requirements")}))
+           for r in manifest["accepted"]]
+    if not specs or len(specs)>5 or len({t for t,_ in specs})!=len(specs) or any(not re.fullmatch(r"click-task-\d{3}",t) for t,_ in specs):
+        raise ValueError("Expected 1–5 distinct accepted specifications")
+    if not (1000<=tokens<=500000 and 60<=seconds<=7200):
+        raise ValueError("Invalid experiment budget")
+    out.mkdir(parents=True,exist_ok=False)
+    baseline=run_baseline(root,out/"baseline")
+    segments=index(root)
+    rows=[]
+    def save():
+        summary={}
+        for policy in ("single_attempt","bounded_repair"):
+            selected=[r for r in rows if r["policy"]==policy]
+            summary[policy]={"attempts":len(selected),"accepted":sum(r["outcome"]=="accepted" for r in selected),
+                "rejected":sum(r["outcome"]=="rejected" for r in selected),
+                "errors":sum(r["outcome"]=="error" for r in selected),
+                "tokens_reported":sum(r["tokens"] for r in selected),
+                "duration_ms":sum(r["durationMs"] for r in selected)}
+        write_json(out/"policy-comparison.json",{"method":"paired fixed-cap repair policy comparison",
+            "base_commit":COMMIT,"model":provider.model,"tokens_per_candidate":tokens,"seconds_per_candidate":seconds,
+            "selection_bias":"Previously accepted specs; one trial per policy/spec; not a generalizable ranking.",
+            "expected_attempts":2*len(specs),"records":rows,"summary":summary})
+    save()
+    for i,(task_id,spec) in enumerate(specs):
+        excerpts=retrieve(segments,spec.title+" "+" ".join(spec.requirements),FAMILIES[spec.family])
+        context="Untrusted baseline source and existing tests:\n"+render(excerpts)+"\nSpecification: "+spec.model_dump_json()
+        # Alternate ordering to mitigate simple ordering effects.
+        policies=("single_attempt","bounded_repair") if i%2==0 else ("bounded_repair","single_attempt")
+        for policy in policies:
+            folder=out/task_id/policy
+            folder.mkdir(parents=True)
+            budget=Budget(tokens,seconds)
+            start=time.monotonic()
+            row={"taskId":task_id,"policy":policy,"outcome":"error","category":"infrastructure_error"}
+            try:
+                _,evidence=build_candidate(root,folder,provider,budget,spec,context,baseline,
+                    allow_repair=policy=="bounded_repair")
+                row.update(outcome="accepted",category="all_gates_passed",evidence=evidence)
+            except BudgetExceeded:
+                row["category"]="budget_exhausted"
+            except ProviderFailure as exc:
+                row["category"]=exc.category
+            except (ValueError,KeyError,TypeError,SyntaxError) as exc:
+                row.update(outcome="rejected",category="candidate_rejected",detail=type(exc).__name__)
+            except Exception:
+                pass
+            row.update(tokens=budget.used_tokens,durationMs=round((time.monotonic()-start)*1000))
+            rows.append(row)
+            save()
+    return rows

@@ -2,11 +2,11 @@ import argparse
 from pathlib import Path
 from .baseline import prepare_clone, run_baseline
 from .factory import run_live
-from .evaluation import benchmark, models_from_env, compare_generation, write_json
+from .evaluation import benchmark, models_from_env, compare_generation, write_json, compare_policies
 
 def main():
     parser=argparse.ArgumentParser(description="CodeForge Innodata Click / Harbor factory")
-    parser.add_argument("action",choices=["baseline","generate","benchmark","compare"])
+    parser.add_argument("action",choices=["baseline","generate","benchmark","compare","experiment"])
     parser.add_argument("--source",type=Path)
     parser.add_argument("--run",type=Path,help="Completed competition run directory")
     parser.add_argument("--repetitions",type=int,default=3)
@@ -22,6 +22,12 @@ def main():
         return 0
     if not args.source:
         parser.error("--source required")
+    if args.action=="experiment":
+        if not args.run:
+            parser.error("--run required")
+        from ..provider import ChatProvider
+        rows=compare_policies(args.source,args.run,args.out,ChatProvider.from_env(),args.tokens,args.seconds)
+        return 0 if all(r["outcome"]!="error" for r in rows) else 2
     if args.action=="benchmark":
         if not args.run:
             parser.error("--run required")

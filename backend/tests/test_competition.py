@@ -135,3 +135,37 @@ def test_comparison_preserves_unknown(tmp_path):
     (tmp_path/"manifest.json").write_text(json.dumps({"attempts":[{"candidate":"candidates/1-1","status":"rejected"}]}))
     result=compare_generation(tmp_path)
     assert result["first_matrix_observed"]==0 and result["records"][0]["matrix_passed"] is None
+
+def test_single_attempt_policy_does_not_retry_invalid_patch(tmp_path,monkeypatch):
+    import codeforge.competition.factory as factory
+    calls=[]
+    def invalid(*args,**kwargs):
+        calls.append(1)
+        return "not a patch"
+    def reject(*args):
+        raise ValueError("out of scope")
+    monkeypatch.setattr(factory,"reference",invalid)
+    monkeypatch.setattr(factory,"validate_patch",reject)
+    with pytest.raises(ValueError):
+        factory.build_candidate(tmp_path,tmp_path,None,Budget(10000,60),None,"context",{},allow_repair=False)
+    assert len(calls)==1
+    with pytest.raises(ValueError):
+        factory.build_candidate(tmp_path,tmp_path,None,Budget(10000,60),None,"context",{})
+    assert len(calls)==3
+
+def test_provider_usage_records_explicit_usd_only(monkeypatch):
+    from codeforge import provider as module
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self,*args): return False
+        def read(self,*args):
+            return json.dumps({"usage":{"total_tokens":12,"prompt_tokens":10,"completion_tokens":2,"cost_usd":.001},
+                "choices":[{"message":{"content":"{}"}}]}).encode()
+    class Opener:
+        def open(self,*args,**kwargs): return Response()
+    monkeypatch.setattr(module,"build_opener",lambda *args:Opener())
+    client=module.ChatProvider("https://example.com/v1/chat/completions","test-key","test-model")
+    budget=Budget(10000,60)
+    assert client.generate("test","hello",budget)=={}
+    assert budget.used_tokens==12 and client.usage[0]["cost_usd"]==.001
+    assert client.usage[0]["input_tokens"]==10

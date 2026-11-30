@@ -62,7 +62,9 @@ class ChatProvider:
                 if type(record[field]) is not int or record[field] < 0:
                     record[field] = None
             # Only record a monetary value explicitly reported by the provider.
-            cost = usage.get("cost")
+            cost = usage.get("cost_usd")
+            if cost is None and usage.get("currency") == "USD":
+                cost = usage.get("cost")
             if type(cost) in (int,float) and 0 <= cost < float("inf"):
                 record["cost_usd"] = cost
             self.usage.append(record)
