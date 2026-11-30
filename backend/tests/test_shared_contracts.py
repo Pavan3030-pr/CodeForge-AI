@@ -1,0 +1,205 @@
+"""Exercise shared API and provider contracts without using live credentials."""
+import json
+import threading
+import time
+from urllib.error import HTTPError, URLError
+from unittest.mock import Mock
+import pytest
+from fastapi.testclient import TestClient
+from codeforge import api, provider
+from codeforge.budget import Budget, BudgetExceeded
+from codeforge.contracts import Spec
+from codeforge.store import Store
+from test_competition_api import competition_config, poll
+from test_competition_artifacts import verified_package
+
+@pytest.mark.parametrize("endpoint",["http://example.com","https://user:pw@example.com","https://example.com/#fragment","https://"])
+def test_provider_rejects_invalid_endpoint(endpoint):
+    with pytest.raises(ValueError,match="HTTPS"):
+        provider.ChatProvider(endpoint,"test","model")
+
+def test_provider_environment_and_redirect(monkeypatch):
+    monkeypatch.setenv("CODEFORGE_AI_ENDPOINT","https://example.com/v1/chat/completions")
+    monkeypatch.setenv("CODEFORGE_AI_KEY","test")
+    monkeypatch.setenv("CODEFORGE_AI_MODEL","model")
+    assert provider.ChatProvider.from_env().model=="model"
+    assert provider.NoRedirect().redirect_request(None,None,302,"",{},"https://elsewhere.com") is None
+
+@pytest.fixture
+def client_provider():
+    return provider.ChatProvider("https://example.com/v1/chat/completions","test","model")
+
+@pytest.mark.parametrize("exc,category",[
+    (HTTPError("https://example.com",401,"",{},None),"provider_auth"),
+    (HTTPError("https://example.com",429,"",{},None),"provider_rate_limit"),
+    (HTTPError("https://example.com",500,"",{},None),"provider_http"),
+    (URLError("offline"),"provider_transport"),
+    (RuntimeError("invalid"),"provider_invalid_response")])
+def test_provider_error_categories(monkeypatch,client_provider,exc,category):
+    opener=Mock()
+    opener.open.side_effect=exc
+    monkeypatch.setattr(provider,"build_opener",lambda *a:opener)
+    with pytest.raises(provider.ProviderFailure) as err:
+        client_provider.generate("test","prompt",Budget(10000,60))
+    assert err.value.category==category and not client_provider.usage
+
+def install_response(monkeypatch,payload):
+    response=Mock()
+    response.read.return_value=json.dumps(payload).encode()
+    context=Mock()
+    context.__enter__=Mock(return_value=response)
+    context.__exit__=Mock(return_value=False)
+    opener=Mock()
+    opener.open.return_value=context
+    monkeypatch.setattr(provider,"build_opener",lambda *a:opener)
+    return opener
+
+def test_provider_usage_and_non_object_response(monkeypatch,client_provider):
+    install_response(monkeypatch,{"usage":{"total_tokens":10,"prompt_tokens":-1,"currency":"USD","cost":.04},
+        "choices":[{"message":{"content":"[]"}}]})
+    budget=Budget(10000,60)
+    with pytest.raises(provider.ProviderFailure,match="invalid_response"):
+        client_provider.generate("test","prompt",budget)
+    assert budget.used_tokens==10
+    assert client_provider.usage[0]["input_tokens"] is None
+    assert client_provider.usage[0]["output_tokens"] is None
+    assert client_provider.usage[0]["cost_usd"]==.04
+
+def test_provider_invalid_usage_and_budget(monkeypatch,client_provider):
+    install_response(monkeypatch,{"usage":{"total_tokens":True},"choices":[]})
+    with pytest.raises(provider.ProviderFailure,match="invalid_usage"):
+        client_provider.generate("test","prompt",Budget(10000,60))
+    with pytest.raises(BudgetExceeded,match="Insufficient"):
+        client_provider.generate("test","prompt",Budget(100,60))
+
+def test_budget_time_and_invalid_usage():
+    with pytest.raises(BudgetExceeded,match="time budget"):
+        Budget(1000,0).seconds()
+    with pytest.raises(BudgetExceeded,match="usage invalid"):
+        Budget(1000,60).charge(-1)
+
+def test_contract_rejects_short_requirement():
+    with pytest.raises(ValueError,match="explicit"):
+        Spec(title="Test requirement",family="Business rules",difficulty="easy",requirements=["short","another requirement"])
+
+def test_store_cancel_unknown_and_terminal(tmp_path):
+    store=Store(tmp_path/"db")
+    assert store.cancel("unknown") is None
+    store.create("run")
+    store.update("run",status="completed")
+    assert store.cancel("run")["status"]=="completed"
+
+def test_api_invalid_mode_and_size(tmp_path):
+    with pytest.raises(ValueError,match="Invalid CODEFORGE_MODE"):
+        api.create_app(tmp_path/"invalid",mode="bad")
+    with TestClient(api.create_app(tmp_path/"db"),base_url="http://localhost:8000") as client:
+        assert client.get("/api/v1/runs/"+"a"*32).status_code==404
+        assert client.post("/api/v1/runs",content=b"x"*16385).status_code==413
+        assert client.post("/api/v1/runs",content=b"{}",headers={"content-length":"oops"}).status_code==413
+
+def test_competition_api_artifact_routes(tmp_path,verified_package,monkeypatch):
+    import shutil
+    root=tmp_path/"jobs"
+    record,_,_=verified_package
+    db=tmp_path/"api.db"
+    ident="a"*32
+    store=Store(db)
+    store.create(ident,competition_config(),"competition")
+    store.update(ident,status="failed")
+    output=root/ident/"output"
+    output.mkdir(parents=True)
+    for name in ("baseline.json","baseline-tests.log","manifest.json"):
+        shutil.copyfile(tmp_path/name,output/name)
+    for name in ("tasks","candidates"):
+        shutil.copytree(tmp_path/name,output/name)
+    with TestClient(api.create_app(db,artifact_root=root),base_url="http://localhost:8000") as client:
+        base="/api/v1/runs/"+ident
+        assert client.get(base+"/report").json()["verified"]==1
+        assert client.get(base+"/evidence").json()["tasks"][0]["status"]=="accepted"
+        assert client.get(base+"/tasks/click-task-001/passport").json()["packageVerified"]
+        assert client.get(base+"/tasks/click-task-999/passport").status_code==404
+        assert client.get(base+"/packages/invalid").status_code==404
+        assert client.get(base+"/packages/click-task-001").headers["content-type"]=="application/zip"
+        assert client.get(base+"/packages").status_code==409
+        assert client.post(base+"/cancel",json={}).status_code==409
+        # Exercise successful API response contract separately from release gate.
+        original=api.artifacts.archive
+        monkeypatch.setattr(api.artifacts,"archive",lambda *args:b"fixture-archive")
+        assert client.get(base+"/packages").content==b"fixture-archive"
+        monkeypatch.setattr(api.artifacts,"archive",original)
+        (output/"manifest.json").write_text("invalid json")
+        assert client.get(base+"/evidence").status_code==409
+        assert client.post(base+"/resume",json={}).status_code==409
+
+def test_api_active_and_development_artifact_boundaries(tmp_path):
+    from test_api import Stub
+    db=tmp_path/"db"
+    ident="b"*32
+    store=Store(db)
+    store.create(ident,None,"development")
+    store.update(ident,status="failed")
+    with TestClient(api.create_app(db,pipeline_factory=Stub),base_url="http://localhost:8000") as client:
+        base="/api/v1/runs/"+ident
+        assert client.get(base+"/report").status_code==409
+        assert client.get(base+"/evidence").status_code==409
+        assert client.post(base+"/resume",json={}).status_code==409
+        assert client.post(base+"/retry",json={}).status_code==409
+
+def test_resume_requires_verified_checkpoint(tmp_path,monkeypatch):
+    root=tmp_path/"jobs"
+    db=tmp_path/"db"
+    parent="a"*32
+    store=Store(db)
+    store.create(parent,competition_config(),"competition")
+    store.update(parent,status="failed")
+    out=root/parent/"output"
+    out.mkdir(parents=True)
+    (out/"manifest.json").write_text("{}")
+    monkeypatch.setattr(api.artifacts,"report",lambda p:{"verified":1,"accepted":1})
+    class ResumeEngine(api.CompetitionService):
+        def __init__(self): self.resume_from=None
+        def execute(self,conf,ident,stage,checkpoint,root):
+            assert self.resume_from==out
+            return True,{"resumed":True}
+    with TestClient(api.create_app(db,competition_factory=ResumeEngine,artifact_root=root),base_url="http://localhost:8000") as client:
+        result=client.post("/api/v1/runs/"+parent+"/resume",json={})
+        assert result.status_code==202
+        child=result.json()["runId"]
+        assert poll(client,child,{"completed"})["retryOf"]==parent
+        assert client.post("/api/v1/runs/"+child+"/resume",json={}).status_code==409
+    class Unsupported:
+        pass
+    with TestClient(api.create_app(db,competition_factory=Unsupported,artifact_root=root),base_url="http://localhost:8000") as client:
+        assert client.post("/api/v1/runs/"+parent+"/resume",json={}).status_code==409
+
+def test_api_scheduling_error_retains_failed_job(tmp_path,monkeypatch):
+    class Pool:
+        def __init__(self,*args,**kwargs): pass
+        def submit(self,*args): raise RuntimeError("schedule unavailable")
+        def shutdown(self,**kwargs): pass
+    monkeypatch.setattr(api,"ThreadPoolExecutor",Pool)
+    with TestClient(api.create_app(tmp_path/"db",competition_factory=lambda:object()),base_url="http://localhost:8000") as client:
+        assert client.post("/api/v1/runs",json=competition_config()).status_code==500
+        assert client.get("/api/v1/runs").json()["runs"][0]["status"]=="failed"
+
+def test_api_worker_error_and_shutdown(tmp_path):
+    entered=threading.Event()
+    class Failing:
+        def execute(self,*args): raise RuntimeError("test failure")
+    with TestClient(api.create_app(tmp_path/"failed",competition_factory=Failing),base_url="http://localhost:8000") as client:
+        ident=client.post("/api/v1/runs",json=competition_config()).json()["runId"]
+        assert "RuntimeError" in poll(client,ident,{"failed"})["reason"]
+    class Slow:
+        def execute(self,conf,ident,stage,checkpoint,root):
+            entered.set()
+            deadline=time.monotonic()+3
+            while time.monotonic()<deadline:
+                checkpoint()
+                time.sleep(.01)
+            raise AssertionError("Shutdown did not request cancellation")
+    db=tmp_path/"slow"
+    with TestClient(api.create_app(db,competition_factory=Slow),base_url="http://localhost:8000") as client:
+        ident=client.post("/api/v1/runs",json=competition_config()).json()["runId"]
+        assert entered.wait(2)
+        assert client.get("/api/v1/runs/"+ident+"/report").status_code==409
+    assert Store(db).read(ident)[0]["status"]=="cancelled"
