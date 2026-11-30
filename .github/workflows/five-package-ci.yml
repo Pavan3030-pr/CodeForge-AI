@@ -23,7 +23,12 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -e '.[test]' 'harbor==0.25.0'
       - run: python scripts/five_fixture.py ${{ matrix.fixture }}
+      - name: Print bounded diagnostics on failure
+        if: failure()
+        run: |
+          find five-fixture/run -name cli.log -print -exec tail -c 12000 {} \; || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: five-fixture-${{ matrix.fixture }}
           path: |
@@ -32,7 +37,7 @@ jobs:
             backend/five-fixture/run/fixture-record.json
             backend/five-fixture/run/tasks/
             backend/five-fixture/run/candidates/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
   assemble:
     needs: shard
