@@ -47,12 +47,13 @@ def test_manifest_wrong_source(tmp_path):
 def test_archive_complete_bundle_layout(tmp_path,monkeypatch):
     # Archive contract only; underlying task verification is covered by real Harbor CI.
     rows=[]
+    behaviors=["Convert octal numbers","Track nested command state","Validate option conflicts","Normalize whitespace","Format terminal prompts"]
     for i,family in enumerate(FAMILIES,1):
         ident=f"click-task-{i:03d}"
         task=tmp_path/"tasks"/ident
         task.mkdir(parents=True)
         (task/"instruction.md").write_text(ident)
-        rows.append({"task":ident,"family":family,"requirements":[f"Unique feature {i}"],
+        rows.append({"task":ident,"family":family,"requirements":[behaviors[i-1]],
             "sha256":package_hashes(task)})
     manifest(tmp_path,rows)
     monkeypatch.setattr(a,"verify_task",lambda root,record:root/"tasks"/record["task"])
