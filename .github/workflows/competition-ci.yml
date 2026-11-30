@@ -1,0 +1,35 @@
+name: Competition Harbor CI
+on:
+  push:
+    paths: ['backend/codeforge/competition/**','backend/scripts/harbor_smoke.py','backend/tests/test_competition.py','.github/workflows/competition-ci.yml']
+  pull_request:
+    paths: ['backend/codeforge/competition/**','backend/scripts/harbor_smoke.py','backend/tests/test_competition.py','.github/workflows/competition-ci.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[test]' 'harbor==0.25.0'
+      - run: python -m compileall -q codeforge
+      - run: pytest -q tests/test_competition.py
+      - run: harbor --version
+      - run: python scripts/harbor_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: harbor-smoke-evidence
+          path: |
+            backend/competition-smoke/baseline/
+            backend/competition-smoke/nop/
+            backend/competition-smoke/oracle/
+            backend/competition-smoke/smoke-result.json
+          if-no-files-found: ignore
