@@ -2,6 +2,8 @@
 import json
 import os
 import subprocess
+import uuid
+from .process import execute, cancellation_scope
 from pathlib import Path
 
 REPOSITORY = "https://github.com/pallets/click"
@@ -25,12 +27,7 @@ def command(args, *, cwd=None, timeout=180, log=None):
         "PATH","HOME","USER","TMPDIR","TEMP","TMP","DOCKER_HOST","DOCKER_CONTEXT",
         "XDG_CONFIG_HOME","SYSTEMROOT","LANG","LC_ALL","VIRTUAL_ENV","TERM"}}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True,
-                            errors="replace", timeout=timeout)
-    if log is not None:
-        log.parent.mkdir(parents=True, exist_ok=True)
-        log.write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
-    return result
+    return execute(args,cwd=cwd,env=env,timeout=timeout,log=log)
 
 def checked(args, **kwargs):
     result = command(args, **kwargs)
@@ -78,9 +75,16 @@ def run_baseline(root: Path, out: Path, budget=None):
     checked(["docker","build","-t",IMAGE,str(context)], timeout=budget.seconds(600) if budget else 600, log=out/"baseline-build.log")
     script = out/"baseline-runner.py"
     script.write_text(RUNNER)
-    result = command(["docker","run","--rm","--network","none","--memory","2g","--cpus","2",
+    name="codeforge-baseline-"+uuid.uuid4().hex
+    try:
+        result = command(["docker","run","--name",name,"--rm","--network","none","--memory","2g","--cpus","2",
+                      "--cap-drop","ALL","--security-opt","no-new-privileges","--pids-limit","256",
                       "--mount",f"type=bind,source={script.resolve()},target=/runner.py,readonly",
                       IMAGE,"python","/runner.py","tests"], timeout=budget.seconds(300) if budget else 300,log=out/"baseline-tests.log")
+    finally:
+        # Only the randomly named baseline container, never other workloads.
+        with cancellation_scope(None):
+            command(["docker","rm","-f",name],timeout=15)
     record = read_marker(result.stdout)
     (out/"baseline-observed.json").write_text(json.dumps({"commit":COMMIT,"repository":REPOSITORY,**record},indent=2))
     print(f"Click baseline: {len(record['passed'])} passed, {len(record['failed'])} failed, {len(record['skipped'])} skipped/expected failures",flush=True)

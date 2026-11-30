@@ -5,6 +5,7 @@ from .factory import generate, FAMILIES
 from .artifacts import evidence, report
 from ..provider import ChatProvider
 from ..budget import RunCancelled
+from .process import cancellation_scope
 
 def validate_config(config):
     if config.repository.rstrip("/").removesuffix(".git")!=REPOSITORY or config.ref not in {COMMIT,TAG}:
@@ -19,8 +20,9 @@ class CompetitionService:
         validate_config(config)
         root.mkdir(parents=True,exist_ok=False)
         out=root/"output"
-        complete=generate(root/"click",out,self.provider,config.maxTokens,config.maxSeconds,
-                          progress=stage,checkpoint=checkpoint)
+        with cancellation_scope(checkpoint):
+            complete=generate(root/"click",out,self.provider,config.maxTokens,config.maxSeconds,
+                              progress=stage,checkpoint=checkpoint)
         checkpoint()
         if not (out/"manifest.json").is_file():
             raise RuntimeError("No competition evidence produced")
