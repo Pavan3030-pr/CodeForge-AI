@@ -262,6 +262,13 @@ def test_package_file_type_changes_during_open(tmp_path,monkeypatch):
     import stat
     from codeforge.competition import evaluation
     (tmp_path/"normal").write_text("data")
-    monkeypatch.setattr(evaluation.os,"fstat",lambda fd:SimpleNamespace(st_mode=stat.S_IFIFO))
+    import os
+    # Replace only the adapter module binding, not the global os module used by pytest.
+    class OSProxy:
+        def __getattr__(self,name):
+            return getattr(os,name)
+        def fstat(self,fd):
+            return SimpleNamespace(st_mode=stat.S_IFIFO)
+    monkeypatch.setattr(evaluation,"os",OSProxy())
     with pytest.raises(ValueError,match="changed type"):
         evaluation.package_hashes(tmp_path)
