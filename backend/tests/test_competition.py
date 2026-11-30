@@ -233,3 +233,35 @@ def test_duplicate_solver_aliases_rejected(monkeypatch):
     monkeypatch.setenv("TEST_KEY","test")
     with pytest.raises(ValueError,match="Duplicate solver model"):
         models_from_env()
+
+def test_package_hashing_limits_and_special_files(tmp_path,monkeypatch):
+    import os
+    from codeforge.competition import evaluation
+    root=tmp_path/"package"
+    with pytest.raises(ValueError,match="real directory"):
+        evaluation.package_hashes(root)
+    root.mkdir()
+    (root/"nested").mkdir()
+    (root/"nested"/"data").write_bytes(b"x"*66000)
+    monkeypatch.setattr(evaluation,"MAX_PACKAGE_BYTES",66000)
+    assert evaluation.package_hashes(root)["nested/data"]==__import__("hashlib").sha256(b"x"*66000).hexdigest()
+    (root/"extra").write_bytes(b"x")
+    with pytest.raises(ValueError,match="32 MiB"):
+        evaluation.package_hashes(root)
+    (root/"extra").unlink()
+    monkeypatch.setattr(evaluation,"MAX_PACKAGE_ENTRIES",1)
+    with pytest.raises(ValueError,match="Too many"):
+        evaluation.package_hashes(root)
+    monkeypatch.setattr(evaluation,"MAX_PACKAGE_ENTRIES",128)
+    os.mkfifo(root/"fifo")
+    with pytest.raises(ValueError,match="special files"):
+        evaluation.package_hashes(root)
+
+def test_package_file_type_changes_during_open(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    import stat
+    from codeforge.competition import evaluation
+    (tmp_path/"normal").write_text("data")
+    monkeypatch.setattr(evaluation.os,"fstat",lambda fd:SimpleNamespace(st_mode=stat.S_IFIFO))
+    with pytest.raises(ValueError,match="changed type"):
+        evaluation.package_hashes(tmp_path)

@@ -12,6 +12,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 from ..budget import Budget, BudgetExceeded, RunCancelled
@@ -54,11 +55,34 @@ def models_from_env():
         result[ident]=ChatProvider(item["endpoint"],key,item["model"])
     return result
 
+MAX_PACKAGE_BYTES=32*1024*1024
+MAX_PACKAGE_ENTRIES=128
+
 def package_hashes(task):
-    if task.is_symlink() or any(p.is_symlink() for p in task.rglob("*")):
-        raise ValueError("Symlinks are forbidden in task packages")
-    return {p.relative_to(task).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(task.rglob("*")) if p.is_file()}
+    if task.is_symlink() or not task.is_dir():
+        raise ValueError("Task package must be a real directory")
+    total=0
+    result={}
+    for count,p in enumerate(sorted(task.rglob("*")),1):
+        if count>MAX_PACKAGE_ENTRIES:
+            raise ValueError("Too many package entries")
+        mode=p.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            continue
+        if not stat.S_ISREG(mode):
+            raise ValueError("Symlinks and special files are forbidden in task packages")
+        digest=hashlib.sha256()
+        # POSIX no-follow and nonblocking open avoid links and special-file races.
+        with os.fdopen(os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("Task package file changed type")
+            while chunk:=stream.read(65536):
+                total+=len(chunk)
+                if total>MAX_PACKAGE_BYTES:
+                    raise ValueError("Task package exceeds 32 MiB limit")
+                digest.update(chunk)
+        result[p.relative_to(task).as_posix()]=digest.hexdigest()
+    return result
 
 def classify_trial(trial):
     if trial["regression"]["failed"]:

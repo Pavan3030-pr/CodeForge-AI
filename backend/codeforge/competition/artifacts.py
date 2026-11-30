@@ -200,7 +200,7 @@ def report(run):
     ready=verified==5 and families==set(FAMILIES) and distinct and m.get("matrix_and_mutation_ready") is True
     return {"repository":REPOSITORY,"commit":COMMIT,"harborVersion":HARBOR_VERSION,
             "accepted":len(results),"verified":verified,"required":5,"tasks":results,
-            "fivePackageGate":ready,"distinctRequirementScreen":distinct,"submissionReady":False,
+            "fivePackageGate":ready,"distinctRequirementScreen":distinct,"fixtureOnly":m.get("fixture_only",False),"submissionReady":False,
             "remainingReview":m.get("remaining_release_checks",["Independent final submission audit"]),
             "attempts":m.get("attempts",[]),"providerUsage":m.get("provider_usage",[])}
 
