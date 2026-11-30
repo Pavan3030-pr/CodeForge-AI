@@ -211,8 +211,11 @@ def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3,
     out.mkdir(parents=True,exist_ok=False)
     segments=index(root)
     rows=[]
+    binding=hashlib.sha256((run/"manifest.json").read_bytes()).hexdigest()
     def save():
         write_json(out/"benchmark.json",{"base_commit":COMMIT,"fixture":fixture,
+            "source_manifest_sha256":binding,"package_hashes":{r["task"]:r["sha256"] for r in accepted},
+            "model_identities":{ident:provider.model for ident,provider in models.items()},
             "budget_per_attempt":{"tokens":tokens,"seconds":seconds},"repetitions":repetitions,
             "models":list(models),"tasks":[t.name for t in tasks],
             "expected_attempts":len(tasks)*len(models)*repetitions,"records":rows,

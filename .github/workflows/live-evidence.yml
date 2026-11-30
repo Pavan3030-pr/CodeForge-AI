@@ -106,13 +106,10 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
-          from codeforge.competition.artifacts import archive, report
+          from codeforge.competition.live_release import export_live_evidence
           import json
           root=Path("live-work/generation")
-          result=report(root)
-          if not result["fivePackageGate"]:
-              raise SystemExit("Five-package gate failed")
-          Path("live-work/verified-five-tasks.zip").write_bytes(archive(root))
+          result=export_live_evidence(root,Path("live-work/review"),Path("live-work/benchmark"),Path("live-work/verified-five-tasks.zip"))
           Path("live-work/verification-report.json").write_text(json.dumps(result,indent=2))
           PY
       - uses: actions/upload-artifact@v4

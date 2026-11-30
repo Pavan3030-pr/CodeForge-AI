@@ -532,3 +532,112 @@ def test_wilson_intervals_disclose_small_samples():
     assert 0<low<.8 and high==pytest.approx(1)
     low,high=e.wilson_interval(3,6)
     assert low<.5<high
+
+@pytest.fixture
+def live_release_contract(tmp_path,monkeypatch):
+    """Synthetic serialized evidence for gate contracts, never live AI results."""
+    import hashlib
+    from codeforge.competition import live_release as release
+    run=tmp_path/"generation"
+    run.mkdir()
+    review_dir=tmp_path/"review"
+    review_dir.mkdir()
+    benchmark_dir=tmp_path/"benchmark"
+    benchmark_dir.mkdir()
+    patch=b"generated patch"
+    hashes={"instruction.md":hashlib.sha256(b"public instruction").hexdigest(),
+            "solution/reference.patch":hashlib.sha256(b"reference patch").hexdigest()}
+    packages={f"click-task-{n:03d}":hashes for n in range(1,6)}
+    manifest={"model":"generator","accepted":[{"task":task,"sha256":value} for task,value in packages.items()]}
+    path=run/"manifest.json"
+    path.write_text(json.dumps(manifest))
+    binding=hashlib.sha256(path.read_bytes()).hexdigest()
+    models={"a":"model-a","b":"model-b"}
+    budget={"tokens":10000,"seconds":300}
+    review={"base_commit":COMMIT,"source_manifest_sha256":binding,"generator":"generator",
+            "reviewer":"reviewer","expected_tasks":5,"independent_screen_passed":True,"upstream_commit":"b"*40,
+            "reviews":[{"task":task,"package_sha256":value,"review":{"verdict":"novel",
+                "citations":[{"path":"src/click/core.py","start":1,"end":45}],"upstream_commit":"b"*40}}
+                for task,value in packages.items()]}
+    rows=[]
+    for task in packages:
+        for model,identity in models.items():
+            for n in range(1,4):
+                folder=benchmark_dir/task/model/str(n)
+                folder.mkdir(parents=True)
+                row={"taskId":task,"model":model,"providerModel":identity,"repetition":n,"fixture":False,
+                     "budget":budget,"outcome":"fail","category":"invalid_solution","reward":None,
+                     "costUsd":None,"tokens":100,"durationMs":100}
+                if n==1:
+                    variant=folder/"evaluation-task"
+                    (variant/"solution").mkdir(parents=True)
+                    (variant/"instruction.md").write_bytes(b"public instruction")
+                    (variant/"solution/reference.patch").write_bytes(patch)
+                    (folder/"solver.patch").write_bytes(patch)
+                    (folder/"harbor").mkdir()
+                    row.update(outcome="pass",category="all_requirements_passed",reward=1,
+                               trial={"trial_id":f"{task}-{model}-{n}","reward":1,
+                                      "feature":{"failed":[]},"regression":{"failed":[]}})
+                (folder/"result.json").write_text(json.dumps(row))
+                rows.append(row)
+    benchmark={"base_commit":COMMIT,"source_manifest_sha256":binding,"package_hashes":packages,
+        "fixture":False,"models":list(models),"model_identities":models,"repetitions":3,
+        "budget_per_attempt":budget,"expected_attempts":30,"records":rows,
+        "summary":e.summarize(rows),"difficulty":e.calibrate(rows,6)}
+    def save():
+        (review_dir/"independent-review.json").write_text(json.dumps(review))
+        (benchmark_dir/"benchmark.json").write_text(json.dumps(benchmark))
+    save()
+    monkeypatch.setattr(release,"load_manifest",lambda p:manifest)
+    monkeypatch.setattr(release,"report",lambda p:{"fivePackageGate":True})
+    monkeypatch.setattr(release,"check_trial",lambda folder,trial,agent,task:trial)
+    monkeypatch.setattr(release,"archive",lambda p:b"serialized archive fixture")
+    return release,run,review_dir,benchmark_dir,review,benchmark,save
+
+def test_live_release_export_requires_linked_complete_evidence(tmp_path,live_release_contract):
+    release,run,review_dir,benchmark_dir,review,benchmark,save=live_release_contract
+    path=tmp_path/"verified.zip"
+    result=release.export_live_evidence(run,review_dir,benchmark_dir,path)
+    assert result["liveEvidenceGate"] and not result["submissionReady"]
+    assert result["benchmarkAttempts"]==30 and result["observedSolverTrials"]==10
+    assert result["independentReviews"]==5 and path.read_bytes()==b"serialized archive fixture"
+
+@pytest.mark.parametrize("mode,reason",[
+    ("gate","Five verified"),("binding","different generation"),("reviewer","reviewer identity"),
+    ("review_count","Incomplete independent"),("verdict","verdict mismatch"),
+    ("fixture","Fixture or mismatched"),("models","model or repetition"),
+    ("missing","Missing or duplicate"),("row","provenance or outcome"),
+    ("record","attempt record mismatch"),("invalid_reward","cannot claim Harbor reward"),
+    ("variant","modified the original"),("patch","Solver patch mismatch"),
+    ("trial","trial identity or reward"),("summary","summary inconsistent")])
+def test_live_release_rejects_inconsistent_evidence(tmp_path,monkeypatch,live_release_contract,mode,reason):
+    from codeforge.competition.artifacts import ArtifactError
+    release,run,review_dir,benchmark_dir,review,benchmark,save=live_release_contract
+    row=benchmark["records"][0]
+    folder=benchmark_dir/row["taskId"]/row["model"]/str(row["repetition"])
+    if mode=="gate":
+        monkeypatch.setattr(release,"report",lambda p:{"fivePackageGate":False})
+    elif mode=="binding": benchmark["source_manifest_sha256"]="bad"
+    elif mode=="reviewer": review["reviewer"]="GENERATOR"
+    elif mode=="review_count": review["reviews"].pop()
+    elif mode=="verdict": review["reviews"][0]["review"]["verdict"]="existing"
+    elif mode=="fixture": benchmark["fixture"]=True
+    elif mode=="models": benchmark["model_identities"]["b"]="model-a"
+    elif mode=="missing": benchmark["records"].pop()
+    elif mode=="row": row["outcome"]="error"
+    elif mode=="record": (folder/"result.json").write_text("{}")
+    elif mode=="invalid_reward":
+        invalid=benchmark["records"][1]
+        invalid["reward"]=0
+        (benchmark_dir/invalid["taskId"]/invalid["model"]/str(invalid["repetition"])/"result.json").write_text(json.dumps(invalid))
+    elif mode=="variant": (folder/"evaluation-task/instruction.md").write_text("tampered")
+    elif mode=="patch": (folder/"solver.patch").write_text("tampered")
+    elif mode=="trial":
+        monkeypatch.setattr(release,"check_trial",lambda *args:{"trial_id":"x","reward":0,
+            "feature":{"failed":["x"]},"regression":{"failed":[]}})
+    elif mode=="summary": benchmark["summary"]=[]
+    save()
+    destination=tmp_path/"rejected.zip"
+    with pytest.raises(ArtifactError,match=reason):
+        release.export_live_evidence(run,review_dir,benchmark_dir,destination)
+    assert not destination.exists()

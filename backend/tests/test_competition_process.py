@@ -47,3 +47,30 @@ def test_checkpoint_copy_does_not_follow_symlinks(tmp_path):
     copy_evidence(source,dest,lambda:None)
     assert (dest/"good.txt").read_text()=="verified"
     assert not (dest/"link").exists()
+
+def test_output_limit_bounds_combined_streams(tmp_path,monkeypatch):
+    from codeforge.competition import process
+    monkeypatch.setattr(process,"MAX_OUTPUT_BYTES",4096)
+    log=tmp_path/"limit.log"
+    with pytest.raises(process.OutputLimitExceeded):
+        process.execute([sys.executable,"-c","import os; os.write(1,b'a'*3000); os.write(2,b'b'*3000)"],
+            cwd=tmp_path,env=os.environ,timeout=10,log=log)
+    assert log.stat().st_size<4300 and "stopped before completion" in log.read_text()
+
+def test_closed_pipes_do_not_disable_timeout(tmp_path):
+    from codeforge.competition import process
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.execute([sys.executable,"-c","import os,time; os.close(1); os.close(2); time.sleep(20)"],
+            cwd=tmp_path,env=os.environ,timeout=.65)
+    
+def test_closed_pipes_then_exit(tmp_path):
+    from codeforge.competition import process
+    result=process.execute([sys.executable,"-c","import os,time; os.close(1); os.close(2); time.sleep(.4)"],
+        cwd=tmp_path,env=os.environ,timeout=5)
+    assert result.returncode==0 and result.stdout==result.stderr==""
+
+def test_stderr_and_invalid_utf8_are_retained(tmp_path):
+    from codeforge.competition import process
+    result=process.execute([sys.executable,"-c","import os; os.write(1,bytes([255])); os.write(2,b'warning')"],
+        cwd=tmp_path,env=os.environ,timeout=5)
+    assert result.stdout=="\ufffd" and result.stderr=="warning"

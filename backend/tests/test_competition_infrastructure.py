@@ -167,13 +167,13 @@ def test_terminate_already_exited():
     child=Mock()
     child.poll.return_value=0
     proc.terminate(child)
-    child.communicate.assert_not_called()
+    child.wait.assert_not_called()
 
 @pytest.mark.parametrize("race",["term","kill",None])
 def test_terminate_handles_signals_and_races(monkeypatch,race):
     child=Mock(pid=12345)
     child.poll.return_value=None
-    child.communicate.side_effect=[subprocess.TimeoutExpired("test",2),("", "")]
+    child.wait.side_effect=[subprocess.TimeoutExpired("test",2),0]
     signals=[]
     def killpg(pid,sig):
         assert pid==12345

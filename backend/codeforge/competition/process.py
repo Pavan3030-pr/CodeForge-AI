@@ -3,6 +3,7 @@ from contextvars import ContextVar
 from contextlib import contextmanager
 import os
 import signal
+import selectors
 import subprocess
 import time
 
@@ -29,40 +30,69 @@ def terminate(process):
     except ProcessLookupError:
         return
     try:
-        process.communicate(timeout=2)
+        process.wait(timeout=2)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(process.pid,signal.SIGKILL)
         except ProcessLookupError:
             pass
-        process.communicate()
+        process.wait()
+
+MAX_OUTPUT_BYTES=16*1024*1024
+
+class OutputLimitExceeded(RuntimeError):
+    pass
 
 def execute(args,*,cwd,env,timeout,log=None):
     check()
     deadline=time.monotonic()+timeout
     process=subprocess.Popen(args,cwd=cwd,env=env,stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,text=True,errors="replace",start_new_session=True)
-    try:
-        while True:
-            check()
-            remaining=deadline-time.monotonic()
-            if remaining<=0:
-                raise subprocess.TimeoutExpired(args,timeout)
-            try:
-                stdout,stderr=process.communicate(timeout=min(.25,remaining))
-                break
-            except subprocess.TimeoutExpired:
-                continue
-        result=subprocess.CompletedProcess(args,process.returncode,stdout,stderr)
+        stderr=subprocess.PIPE,start_new_session=True)
+    buffers={process.stdout:bytearray(),process.stderr:bytearray()}
+    total=0
+    def remaining():
+        check()
+        left=deadline-time.monotonic()
+        if left<=0:
+            raise subprocess.TimeoutExpired(args,timeout)
+        return min(.25,left)
+    def decoded():
+        return tuple(bytes(b).decode("utf-8",errors="replace") for b in buffers.values())
+    def write_log(message):
         if log is not None:
             log.parent.mkdir(parents=True,exist_ok=True)
-            log.write_text(stdout+"\n"+stderr,encoding="utf-8")
+            stdout,stderr=decoded()
+            log.write_text(stdout+"\n"+stderr+message,encoding="utf-8")
+    try:
+        with selectors.DefaultSelector() as selector:
+            for stream in buffers:
+                selector.register(stream,selectors.EVENT_READ)
+            while selector.get_map():
+                for key,_ in selector.select(remaining()):
+                    data=os.read(key.fileobj.fileno(),65536)
+                    if not data:
+                        selector.unregister(key.fileobj)
+                        continue
+                    if total+len(data)>MAX_OUTPUT_BYTES:
+                        raise OutputLimitExceeded("Host subprocess exceeded combined output limit")
+                    buffers[key.fileobj].extend(data)
+                    total+=len(data)
+        while True:
+            try:
+                process.wait(timeout=remaining())
+                break
+            except subprocess.TimeoutExpired:
+                # A child may close its pipes before completing; keep polling cancellation.
+                remaining()
+        stdout,stderr=decoded()
+        result=subprocess.CompletedProcess(args,process.returncode,stdout,stderr)
+        write_log("")
         check()
         return result
     except BaseException:
         terminate(process)
-        if log is not None:
-            log.parent.mkdir(parents=True,exist_ok=True)
-            if not log.exists():
-                log.write_text("Host subprocess stopped before completion. Inspect retained trial logs.\n")
+        write_log("\nHost subprocess stopped before completion. Inspect retained trial logs.\n")
         raise
+    finally:
+        for stream in buffers:
+            stream.close()
