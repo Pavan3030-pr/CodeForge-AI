@@ -260,3 +260,32 @@ def test_successful_strength_and_matrix(tmp_path,monkeypatch):
     assert len(mutants)==3 and all(x["killed"] for x in mutants)
     assert json.loads((tmp_path/"mutation-evidence.json").read_text())==mutants
     assert len(events)==8
+
+def test_prepare_existing_clone_without_budget(tmp_path,monkeypatch):
+    monkeypatch.setattr(b,"verify_clone",lambda path:path)
+    assert b.prepare_clone(tmp_path)==tmp_path
+
+def test_harbor_ignores_job_level_summary(tmp_path,monkeypatch):
+    task=tmp_path/"task"
+    task.mkdir()
+    out=tmp_path/"out"
+    monkeypatch.setattr(h,"version",lambda n:b.HARBOR_VERSION)
+    monkeypatch.setattr(h,"cleanup_trial",lambda *args:None)
+    def command(*args,**kwargs):
+        (out/"result.json").write_text('{"stats":{}}')
+        return subprocess.CompletedProcess([],0,"","")
+    monkeypatch.setattr(h,"command",command)
+    with pytest.raises(RuntimeError,match="exactly one"):
+        h.run_trial(task,"nop",out)
+
+def test_symbol_inventory_ignores_constants(tmp_path):
+    (tmp_path/"api.py").write_text("CONSTANT = 1\ndef f():\n    return CONSTANT\n")
+    assert i.symbols(tmp_path,"api.py")==["f:2-3"]
+
+def test_recovery_rejects_special_file(tmp_path):
+    from codeforge.competition import recovery
+    source=tmp_path/"source"
+    source.mkdir()
+    os.mkfifo(source/"pipe")
+    with pytest.raises(ValueError,match="special file"):
+        recovery.copy_evidence(source,tmp_path/"target",lambda:None)

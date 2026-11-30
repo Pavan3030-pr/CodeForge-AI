@@ -30,9 +30,9 @@ def safe_child(root, relative):
     if p.is_absolute() or ".." in p.parts:
         raise ArtifactError("Invalid artifact path")
     child=root/p
-    for parent in [child,*child.parents]:
-        if parent==root:
-            break
+    parent=root
+    for part in p.parts:
+        parent=parent/part
         if parent.is_symlink():
             raise ArtifactError("Artifact symlink forbidden")
     if not child.resolve().is_relative_to(root.resolve()):

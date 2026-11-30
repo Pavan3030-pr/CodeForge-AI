@@ -217,3 +217,28 @@ def test_resume_rejects_unverified_checkpoint(tmp_path,monkeypatch):
     monkeypatch.setattr(api.artifacts,"report",lambda p:{"verified":0,"accepted":1})
     with TestClient(api.create_app(db,artifact_root=root),base_url="http://localhost:8000") as client:
         assert client.post("/api/v1/runs/"+ident+"/resume",json={}).status_code==409
+
+def test_provider_omits_unreported_cost(monkeypatch,client_provider):
+    install_response(monkeypatch,{"usage":{"total_tokens":10},"choices":[{"message":{"content":"{}"}}]})
+    assert client_provider.generate("test","prompt",Budget(10000,60))=={}
+    assert client_provider.usage[0]["cost_usd"] is None
+
+def test_provider_rejects_overlong_response(monkeypatch,client_provider):
+    install_response(monkeypatch,{"oversize":"x"*(1024*1024)})
+    with pytest.raises(provider.ProviderFailure,match="provider_response_too_large"):
+        client_provider.generate("test","prompt",Budget(10000,60))
+    assert not client_provider.usage
+
+def test_api_storage_failure_before_enqueue(tmp_path,monkeypatch):
+    def fail(*args,**kwargs):
+        raise OSError("Database unavailable")
+    with TestClient(api.create_app(tmp_path/"db",competition_factory=lambda:object()),base_url="http://localhost:8000") as client:
+        monkeypatch.setattr(Store,"create",fail)
+        assert client.post("/api/v1/runs",json=competition_config()).status_code==500
+        assert client.get("/api/v1/runs").json()["runs"]==[]
+
+def test_api_preview_origin_and_untrusted_origin(tmp_path):
+    with TestClient(api.create_app(tmp_path/"db"),base_url="http://localhost:8000") as client:
+        for origin in ("http://localhost:4173","http://127.0.0.1:4173"):
+            assert client.post("/api/v1/runs",json={},headers={"Origin":origin}).status_code==422
+        assert client.post("/api/v1/runs",json={},headers={"Origin":"https://untrusted.example"}).status_code==403

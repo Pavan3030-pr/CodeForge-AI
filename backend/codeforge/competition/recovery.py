@@ -23,6 +23,8 @@ def copy_evidence(source,target,checkpoint):
                 raise ArtifactError("Recovery evidence exceeds limit")
             dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(p,dest)
+        else:
+            raise ArtifactError("Recovery evidence contains a special file")
 
 def restore_verified(previous,out,baseline,upstream_sha,checkpoint):
     """Copy validated task checkpoints only when source and upstream review still match."""

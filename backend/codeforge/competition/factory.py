@@ -69,7 +69,8 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         tests,trace=independent_tests(provider,budget,context,spec.requirements,"Previous test syntax or requirement mapping was invalid; correct it.")
     progress('tests','passed','Test structure and mapping validated')
     repairs=[]
-    for iteration in range(2 if allow_repair else 1):
+    iteration=0
+    while True:
         folder=candidate/f"validation-{iteration}"
         folder.mkdir()
         task=folder/"task"
@@ -103,6 +104,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
                 "Some tests passed on the original baseline. Strengthen checks of the specified NEW behavior; no implementation details provided.")
         else:
             break
+        iteration+=1
     raise ValueError("Harbor matrix failed after bounded repair")
 
 def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None,resume_from=None):

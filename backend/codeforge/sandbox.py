@@ -42,6 +42,8 @@ class DockerSandbox:
         try:
             deadline = time.monotonic() + budget.seconds(45)
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if proc.stdout is None:
+                return Result(detail="Sandbox output pipe unavailable")
             output = bytearray()
             with selectors.DefaultSelector() as selector:
                 selector.register(proc.stdout, selectors.EVENT_READ)

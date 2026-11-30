@@ -212,3 +212,37 @@ def test_pipeline_solver_failure_modes(tmp_path,mode):
     else:
         result=engine.benchmark(*args)
         assert result["outcome"]==("fail" if mode=="fail" else "error")
+
+def test_workspace_without_feature_tests(tmp_path):
+    source=load_source(None,tmp_path/"source",None)
+    dest=tmp_path/"copy"
+    p.workspace(source,dest,{"shop.py":"x=1\n"},None)
+    assert (dest/"shop.py").read_text()=="x=1\n"
+    assert not (dest/"codeforge_checks").exists()
+
+def test_solver_infrastructure_result_is_not_behavioral_failure(tmp_path):
+    source=load_source(None,tmp_path/"source",None)
+    class Sandbox:
+        def run(self,*args):
+            return Result(detail="Infrastructure error")
+    engine=p.Pipeline(FixtureProvider(),Sandbox())
+    result=engine.benchmark(source,spec(),{"id":"test","passport":{"featureTests":3}},TESTS,tmp_path,0,Budget(10000,60),Result(tests=1,exit_code=0))
+    assert result["outcome"]=="error" and "Infrastructure error" in result["detail"]
+
+def test_repository_context_budget_skips_later_large_entry(tmp_path):
+    (tmp_path/"tests").mkdir()
+    (tmp_path/"tests/test_shop.py").write_text(REGRESSION)
+    (tmp_path/"a.py").write_text("x = "+repr("a"*20000))
+    (tmp_path/"b.py").write_text("y = "+repr("b"*20000))
+    result=repo.analyze(tmp_path,"a"*40)
+    assert "a.py" in result.editable and "b.py" not in result.editable
+
+def test_sandbox_missing_pipe_fails_closed(tmp_path,monkeypatch):
+    child=Mock(stdout=None)
+    child.poll.return_value=0
+    monkeypatch.setattr(sb.subprocess,"Popen",lambda *a,**kw:child)
+    cleanup=[]
+    monkeypatch.setattr(sb.subprocess,"run",lambda args,**kw:cleanup.append(args))
+    result=sb.DockerSandbox().run(tmp_path,"tests",Budget(10000,60))
+    assert not result.passed and "pipe unavailable" in result.detail
+    assert cleanup[0][:3]==["docker","rm","-f"]

@@ -51,7 +51,10 @@ class ChatProvider:
         start = time.monotonic()
         try:
             with build_opener(NoRedirect()).open(request, timeout=budget.seconds(90)) as res:
-                payload = json.loads(res.read(1024 * 1024))
+                raw = res.read(1024 * 1024 + 1)
+                if len(raw) > 1024 * 1024:
+                    raise ProviderFailure("provider_response_too_large")
+                payload = json.loads(raw)
             usage = payload["usage"]
             total = usage["total_tokens"]
             if type(total) is not int or total < 0:

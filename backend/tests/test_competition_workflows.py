@@ -641,3 +641,19 @@ def test_live_release_rejects_inconsistent_evidence(tmp_path,monkeypatch,live_re
     with pytest.raises(ArtifactError,match=reason):
         release.export_live_evidence(run,review_dir,benchmark_dir,destination)
     assert not destination.exists()
+
+def test_recoverable_provider_failure_retries_same_family(tmp_path,orchestration):
+    class Transient(Generator):
+        def __init__(self):
+            self.calls=0
+        def generate(self,*args):
+            self.calls+=1
+            if self.calls==1:
+                raise ProviderFailure("provider_invalid_response")
+            return super().generate(*args)
+    out=tmp_path/"out"
+    assert f.generate(tmp_path,out,Transient())
+    manifest=read_manifest(out)
+    assert len(manifest["accepted"])==5
+    assert manifest["attempts"][0]["reason"]=="provider_invalid_response"
+    assert manifest["attempts"][1]["family"]==manifest["attempts"][0]["family"]
