@@ -6,6 +6,7 @@ import threading
 import uuid
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import RunConfig
 from .pipeline import Pipeline
 from .provider import ChatProvider
@@ -23,6 +24,8 @@ def create_app(store_path=None, pipeline_factory=None):
         pool.shutdown(wait=True, cancel_futures=False)
 
     app = FastAPI(title="CodeForge API", version="0.1.0", lifespan=lifespan)
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
     @app.middleware("http")
     async def local_boundary(request: Request, call_next):

@@ -13,6 +13,7 @@ class Stub:
 def test_api_contract(tmp_path):
     with TestClient(create_app(tmp_path / "db.sqlite", lambda: Stub()), base_url="http://localhost:8000") as client:
         assert client.get("/api/v1/health").json()["status"] == "ok"
+        assert client.get("/api/v1/health", headers={"Host":"evil.example"}).status_code == 400
         assert client.get("/api/v1/runs/unknown").status_code == 404
         response = client.post("/api/v1/runs", json=config().model_dump())
         assert response.status_code == 202

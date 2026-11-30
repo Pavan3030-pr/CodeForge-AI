@@ -1,16 +1,22 @@
 import json
 import os
 from typing import Protocol
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.parse import urlsplit
 from .budget import Budget, BudgetExceeded
 
 class Provider(Protocol):
     def generate(self, role: str, prompt: str, budget: Budget) -> dict: ...
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
 class ChatProvider:
     """Server-side, OpenAI-compatible chat completions endpoint."""
     def __init__(self, endpoint: str, key: str, model: str):
-        if not endpoint.startswith("https://"):
+        url = urlsplit(endpoint)
+        if url.scheme != "https" or not url.hostname or url.username or url.password or url.fragment:
             raise ValueError("Provider endpoint must use HTTPS")
         self.endpoint, self.key, self.model = endpoint, key, model
 
@@ -35,7 +41,7 @@ class ChatProvider:
         request = Request(self.endpoint, data=json.dumps(body).encode(), method="POST",
                           headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
         try:
-            with urlopen(request, timeout=budget.seconds(90)) as res:
+            with build_opener(NoRedirect()).open(request, timeout=budget.seconds(90)) as res:
                 payload = json.loads(res.read(1024 * 1024))
             budget.charge(payload["usage"]["total_tokens"])
             value = json.loads(payload["choices"][0]["message"]["content"])

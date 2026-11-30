@@ -70,14 +70,14 @@ def analyze(root: Path, commit: str) -> Source:
             tree = ast.parse(text)
         except (UnicodeError, SyntaxError):
             continue
-        if (p.parts and rel.split("/")[0] not in {test_dir, "scripts"}
-                and not p.name.startswith("test") and p.name not in {"setup.py", "conftest.py", "__init__.py"}):
-            editable.append(rel)
         symbols = [n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
         entry = f"\nFILE {rel}\nSYMBOLS {', '.join(symbols[:30])}\n{text}\n"
         if length + len(entry) <= 36000:
             sections.append(entry)
             length += len(entry)
+            if (rel.split("/")[0] not in {test_dir, "scripts"} and not p.name.startswith("test")
+                    and p.name not in {"setup.py", "conftest.py", "__init__.py"}):
+                editable.append(rel)
     if not editable or not sections:
         raise ValueError("No supported Python modules found")
     return Source(root, commit, test_dir, tuple(editable), "".join(sections))

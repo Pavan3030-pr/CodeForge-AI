@@ -1,5 +1,8 @@
 from dataclasses import dataclass
 import json
+import os
+import selectors
+import time
 from pathlib import Path
 import subprocess
 import uuid
@@ -29,27 +32,31 @@ class DockerSandbox:
         if directory not in {"tests", "test", "codeforge_checks"}:
             raise ValueError("Invalid test directory")
         name = "codeforge-" + uuid.uuid4().hex
-        cmd = ["docker", "run", "--rm", "--name", name, "--network", "none", "--read-only",
+        cmd = ["docker", "run", "--rm", "--pull", "never", "--name", name, "--network", "none", "--read-only",
                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64",
                "--memory", "256m", "--memory-swap", "256m", "--cpus", "1",
-               "--user", "65534:65534", "--tmpfs", "/tmp:rw,noexec,nosuid,size=32m",
+               "--user", "65534:65534", "--ulimit", "nofile=128:128", "--tmpfs", "/tmp:rw,noexec,nosuid,size=32m",
                "--log-driver", "none", "--mount", f"type=bind,source={root.resolve()},target=/workspace,readonly",
                self.image, directory]
+        proc = None
         try:
-            # Bound captured output in a temporary file, not unbounded process memory.
-            import tempfile
-            with tempfile.TemporaryFile() as output:
-                with subprocess.Popen(cmd, stdout=output, stderr=subprocess.STDOUT) as proc:
-                    try:
-                        proc.wait(timeout=budget.seconds(45))
-                    except subprocess.TimeoutExpired:
-                        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10)
-                        proc.kill()
-                        proc.wait()
+            deadline = time.monotonic() + budget.seconds(45)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            output = bytearray()
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
                         return Result(detail="Sandbox timed out")
-                size = output.tell()
-                output.seek(max(0, size - 16000))
-                tail = output.read().decode("utf-8", errors="replace")
+                    chunk = os.read(proc.stdout.fileno(), 8192)
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                    if len(output) > 1024 * 1024:
+                        return Result(detail="Sandbox output exceeded 1 MiB")
+            proc.wait(timeout=max(.1, deadline - time.monotonic()))
+            tail = output.decode("utf-8", errors="replace")
             records = [s for s in tail.splitlines() if s.startswith("CODEFORGE_RESULT ")]
             if len(records) != 1:
                 return Result(exit_code=proc.returncode, detail="Missing or ambiguous test report")
@@ -64,3 +71,14 @@ class DockerSandbox:
                           f"{obj['tests']} tests; {obj['failures']} assertion failures; {obj['errors']} errors")
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             return Result(detail="Sandbox execution unavailable or invalid report")
+        finally:
+            if proc is not None:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                    try:
+                        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+                if proc.stdout is not None:
+                    proc.stdout.close()
