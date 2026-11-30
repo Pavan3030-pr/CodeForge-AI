@@ -7,3 +7,6 @@ The web frontend uses same-origin JSON requests at /api/v1. No API keys are held
 - GET /runs/{runId}/evidence -> Evidence schema in frontend/src/features/evidence/model.ts. Return non-2xx while unavailable, with JSON error where possible.
 
 Evidence imports are structurally validated, not authenticated. A baseline_feature pass denotes successful detection of the missing feature, not a passing baseline feature test. The server must independently enforce all gates and protect hidden tests and reference patches from benchmark solvers. The browser export is not a substitute for the official challenge submission package. Configure same-origin proxy routing in deployment.
+
+## Optional execution status (v0.6)
+GET /runs/{runId} returns {runId,status,stages:[{name,status,detail}]}. Run states: queued, running, completed, failed, cancelled. Stage names: repository, requirements, reference, tests, validation, export. Stage states: pending, running, passed, failed, skipped. Unknown or unavailable stages are displayed as unknown; the browser never infers completion. A failed status request stops optional 4-second polling. The last receipt is retained per browser session. The backend must implement this endpoint before live monitoring works against real runs.

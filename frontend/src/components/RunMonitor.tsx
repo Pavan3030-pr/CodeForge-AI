@@ -1,0 +1,12 @@
+import {useEffect,useState,useRef} from "react";
+import {RefreshCw,CheckCircle2,Circle,Loader2,XCircle,MinusCircle} from "lucide-react";
+import {getRunStatus} from "../services/api";
+import {stages,terminal,type RunState} from "../features/pipeline/runState";
+const labels={repository:"Repository analysis",requirements:"Task requirements",reference:"Reference solution",tests:"Independent tests",validation:"Validation gates",export:"Evidence packaging"};
+const icons={pending:Circle,running:Loader2,passed:CheckCircle2,failed:XCircle,skipped:MinusCircle};
+export function RunMonitor({runId}:{runId:string}){
+ const [state,setState]=useState<RunState|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[auto,setAuto]=useState(false);const inflight=useRef(false);
+ async function refresh(){if(inflight.current)return;inflight.current=true;setBusy(true);setError("");try{const next=await getRunStatus(runId);setState(next);if(terminal(next.status))setAuto(false);}catch(e){setError(e instanceof Error?e.message:"Status unavailable.");setAuto(false);}finally{setBusy(false);inflight.current=false;}}
+ useEffect(()=>{if(!auto)return;const id=window.setInterval(()=>void refresh(),4000);return()=>window.clearInterval(id);},[auto,runId]);
+ return <section className="panel stacked run-monitor"><div className="panel-header"><div><p className="eyebrow">EXECUTION MONITOR</p><h2>Run timeline</h2><p className="muted">Run {runId}</p></div><button className="button secondary" disabled={busy} onClick={()=>void refresh()}><RefreshCw size={16}/> {busy?"Checking…":"Refresh status"}</button></div><label className="choice"><input type="checkbox" checked={auto} onChange={e=>{setAuto(e.target.checked);if(e.target.checked)void refresh();}}/> Refresh every 4 seconds</label><p role="status" className="monitor-summary">{state?"Backend status: "+state.status:"Status not retrieved. No stage completion is assumed."}</p>{error&&<p role="alert" className="error">{error} Use Fetch evidence if the run is ready.</p>}<ol className="timeline">{stages.map(name=>{const step=state?.stages.find(s=>s.name===name);const Icon=icons[step?.status??"pending"];return <li key={name}><span className={"timeline-icon timeline-"+(step?.status??"pending")}><Icon size={19}/></span><div><strong>{labels[name]}</strong><p>{step?.detail||"No stage evidence yet"}</p></div><span className="timeline-state">{step?.status??"Unknown"}</span></li>;})}</ol></section>;
+}

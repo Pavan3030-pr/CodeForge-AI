@@ -1,0 +1,16 @@
+export const stages=["repository","requirements","reference","tests","validation","export"] as const;
+export type StageName=typeof stages[number];
+export type StageState="pending"|"running"|"passed"|"failed"|"skipped";
+export type RunState={runId:string;status:"queued"|"running"|"completed"|"failed"|"cancelled";stages:{name:StageName;status:StageState;detail:string}[]};
+export function parseRunState(v:unknown,expected:string):RunState{
+ if(typeof v!=="object"||v===null)throw new Error("Invalid run status.");
+ const o=v as Record<string,unknown>;
+ if(o.runId!==expected||typeof o.status!=="string"||!["queued","running","completed","failed","cancelled"].includes(o.status)||!Array.isArray(o.stages))throw new Error("Invalid run status.");
+ const seen=new Set<string>();
+ for(const s of o.stages){if(typeof s!=="object"||s===null||!stages.includes(s.name)||!["pending","running","passed","failed","skipped"].includes(s.status)||typeof s.detail!=="string"||seen.has(s.name))throw new Error("Invalid run stage.");seen.add(s.name);}
+ return o as RunState;
+}
+export const terminal=(status:RunState["status"])=>["completed","failed","cancelled"].includes(status);
+const key="codeforge.last-run.v1";
+export function loadRun():string{try{return sessionStorage.getItem(key)??"";}catch{return "";}}
+export function saveRun(id:string){try{if(id)sessionStorage.setItem(key,id);else sessionStorage.removeItem(key);}catch{/* Run receipt remains in memory. */}}
