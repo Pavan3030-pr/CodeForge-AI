@@ -100,6 +100,14 @@ def verify_package_contract(task,record,baseline):
         raise ArtifactError("Task metadata differs from accepted specification")
     if metadata.get("environment",{}).get("network_mode")!="no-network":
         raise ArtifactError("Task network isolation policy changed")
+    # Exact metadata allowlist: no host environment interpolation, external images,
+    # MCP tools, extra resources, or unreviewed network/storage settings.
+    trusted={"schema_version":"1.4","metadata":{**expected,"category":"software-engineering"},
+        "agent":{"timeout_sec":300.0},"verifier":{"timeout_sec":420.0},
+        "environment":{"build_timeout_sec":600.0,"cpus":2,"memory_mb":2048,
+                       "storage_mb":10240,"network_mode":"no-network"}}
+    if metadata!=trusted:
+        raise ArtifactError("Unexpected task configuration or execution resources")
     instruction="# "+record["title"]+"\n\nImplement the following new Click behavior in /app. Preserve the existing test suite.\n\n"+"\n".join("- "+x for x in record["requirements"])+"\n"
     if (task/"instruction.md").read_text()!=instruction:
         raise ArtifactError("Task instructions differ from accepted requirements")

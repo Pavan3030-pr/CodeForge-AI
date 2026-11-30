@@ -8,12 +8,13 @@ from pathlib import Path
 from collections import defaultdict
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import time
-from ..budget import Budget, BudgetExceeded
+from ..budget import Budget, BudgetExceeded, RunCancelled
 from ..provider import ChatProvider, ProviderFailure
 from .baseline import COMMIT, REPOSITORY, verify_clone
 from .intelligence import index, retrieve, render
@@ -93,6 +94,8 @@ def evaluate_one(root, task, provider, model_id, out, segments, tokens, seconds,
             if not isinstance(patch,str):
                 raise ValueError("Invalid solver patch")
             validate_patch(root,patch)
+        except (BudgetExceeded,RunCancelled):
+            raise
         except (ValueError,RuntimeError,SyntaxError):
             rec.update(outcome="fail",category="invalid_solution")
             raise InvalidSolution from None
@@ -106,6 +109,8 @@ def evaluate_one(root, task, provider, model_id, out, segments, tokens, seconds,
         rec["trial"]=trial
     except InvalidSolution:
         pass
+    except RunCancelled:
+        raise
     except BudgetExceeded:
         rec["category"]="budget_exhausted"
     except ProviderFailure as exc:
@@ -125,6 +130,17 @@ def evaluate_one(root, task, provider, model_id, out, segments, tokens, seconds,
     write_json(out/"result.json",rec)
     return rec
 
+def wilson_interval(successes, trials):
+    """Descriptive binomial interval; correlated solver trials limit interpretation."""
+    if not trials:
+        return None
+    p=successes/trials
+    z=1.959963984540054
+    denom=1+z*z/trials
+    center=(p+z*z/(2*trials))/denom
+    width=z*math.sqrt((p*(1-p)+z*z/(4*trials))/trials)/denom
+    return [max(0.0,center-width),min(1.0,center+width)]
+
 def summarize(records):
     grouped=defaultdict(list)
     for record in records:
@@ -139,6 +155,7 @@ def summarize(records):
             "errors":len(rows)-len(valid),
             "pass_rate_all_attempts":sum(r["outcome"]=="pass" for r in rows)/len(rows),
             "pass_rate_valid":sum(r["outcome"]=="pass" for r in valid)/len(valid) if valid else None,
+            "pass_rate_valid_wilson95":wilson_interval(sum(r["outcome"]=="pass" for r in valid),len(valid)),
             "mean_reward_valid":sum(r["reward"] for r in observed)/len(observed) if observed else None,
             "tokens_reported":sum(r["tokens"] for r in rows),
             "mean_duration_ms":round(sum(r["durationMs"] for r in rows)/len(rows)),
@@ -162,7 +179,7 @@ def calibrate(records,expected_per_task=None):
         if complete and distinct_trials and len(valid)>=6 and len(models)>=2 and len(valid)==len(rows) and not any(r.get("fixture") for r in rows):
             label="easy" if pass_rate>=.8 else "hard" if pass_rate<.3 else "medium"
         result.append({"taskId":task,"observedDifficulty":label,"validTrials":len(valid),
-                       "distinctModels":len(models),"passRate":pass_rate,"complete":complete,"fixture":any(r.get("fixture") for r in rows)})
+                       "distinctModels":len(models),"passRate":pass_rate,"passRateWilson95":wilson_interval(sum(r["outcome"]=="pass" for r in valid),len(valid)),"complete":complete,"fixture":any(r.get("fixture") for r in rows)})
     return result
 
 def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3, fixture=False):
@@ -202,8 +219,11 @@ def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3,
             "summary":summarize(rows),"difficulty":calibrate(rows,len(models)*repetitions)})
     save()
     for repetition in range(1,repetitions+1):
-        for task in tasks:
-            for ident,provider in models.items():
+        for task_index,task in enumerate(tasks):
+            # Rotate model order over tasks and repetitions to reduce ordering bias.
+            ordered=list(models.items())
+            shift=(task_index+repetition-1)%len(ordered)
+            for ident,provider in ordered[shift:]+ordered[:shift]:
                 if not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}",ident):
                     raise ValueError("Invalid model id")
                 rows.append(evaluate_one(root,task,provider,ident,

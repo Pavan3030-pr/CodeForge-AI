@@ -288,3 +288,12 @@ def test_recovery_reverifies_entire_checkpoint(tmp_path,verified_package):
     assert restored==[record]
     assert provenance["reusedTasks"]==[record["task"]]
     assert a.verify_task(out,restored[0])==out/"tasks"/record["task"]
+
+@pytest.mark.parametrize("extra",['\n[environment.env]\nTOKEN="\${SECRET}"\n',
+    '\n[[environment.mcp_servers]]\nname="untrusted"\n'])
+def test_package_rejects_unapproved_runtime_configuration(verified_package,extra):
+    record,package,_=verified_package
+    path=package/"task.toml"
+    path.write_text(path.read_text()+extra)
+    with pytest.raises(a.ArtifactError,match="Unexpected task configuration"):
+        a.verify_package_contract(package,record,({"old"},{"skip"}))

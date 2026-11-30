@@ -6,7 +6,7 @@ from .evaluation import benchmark, models_from_env, compare_generation, write_js
 
 def main():
     parser=argparse.ArgumentParser(description="CodeForge Innodata Click / Harbor factory")
-    parser.add_argument("action",choices=["baseline","generate","benchmark","compare","experiment"])
+    parser.add_argument("action",choices=["baseline","generate","benchmark","compare","experiment","audit"])
     parser.add_argument("--source",type=Path)
     parser.add_argument("--run",type=Path,help="Completed competition run directory")
     parser.add_argument("--repetitions",type=int,default=3)
@@ -22,6 +22,13 @@ def main():
         return 0
     if not args.source:
         parser.error("--source required")
+    if args.action=="audit":
+        if not args.run:
+            parser.error("--run required")
+        from .release_review import audit_release
+        from ..provider import ChatProvider
+        result=audit_release(args.source,args.run,args.out,ChatProvider.from_env(),args.tokens,args.seconds)
+        return 0 if result["independent_screen_passed"] else 2
     if args.action=="experiment":
         if not args.run:
             parser.error("--run required")

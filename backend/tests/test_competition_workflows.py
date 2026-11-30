@@ -454,3 +454,81 @@ def test_comparison_reads_matrix_and_rejects_escape(tmp_path):
     path.write_text(json.dumps({"attempts":[{"candidate":"../outside","status":"accepted"}]}))
     with pytest.raises(ValueError,match="Invalid candidate"):
         e.compare_generation(tmp_path)
+
+@pytest.mark.parametrize("same_model,gate,invalid_budget,verdict",[
+    (True,True,False,"novel"),(False,False,False,"novel"),
+    (False,True,True,"novel"),(False,True,False,"novel"),
+    (False,True,False,"existing")])
+def test_independent_release_audit(tmp_path,monkeypatch,same_model,gate,invalid_budget,verdict):
+    from codeforge.competition import release_review as review
+    run=tmp_path/"run"
+    run.mkdir()
+    records=[dict(spec_for(k).model_dump(),task=f"click-task-{i:03d}",sha256={"instruction.md":str(i)})
+        for i,k in enumerate(f.FAMILIES,1)]
+    manifest={"model":"generator","accepted":records}
+    (run/"manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(review,"verify_clone",lambda p:p)
+    monkeypatch.setattr(review,"load_manifest",lambda p:manifest)
+    monkeypatch.setattr(review,"report",lambda p:{"fivePackageGate":gate})
+    monkeypatch.setattr(review,"upstream_snapshot",lambda *a:"b"*40)
+    monkeypatch.setattr(review,"index",lambda *a:[])
+    seen=[]
+    monkeypatch.setattr(review,"verify_task",lambda p,r:seen.append(r["task"]))
+    def check(provider,budget,spec,segments,sha,others):
+        assert provider.model=="reviewer" and sha=="b"*40
+        assert len(others)==4 and all("sha256" not in o for o in others)
+        assert spec.title not in {o["title"] for o in others}
+        budget.charge(20)
+        return {"verdict":verdict,"citations":[]}
+    monkeypatch.setattr(review,"review_candidate",check)
+    model=SimpleNamespace(model="Generator" if same_model else "reviewer")
+    out=tmp_path/"audit"
+    if same_model or not gate or invalid_budget:
+        with pytest.raises(ValueError):
+            review.audit_release(tmp_path,run,out,model,tokens=1 if invalid_budget else 10000)
+        assert not out.exists()
+    else:
+        result=review.audit_release(tmp_path,run,out,model,tokens=10000)
+        assert len(seen)==5 and result["tokens_reported"]==100
+        assert result["independent_screen_passed"]==(verdict=="novel")
+        assert not result["submission_ready"]
+        assert json.loads((out/"independent-review.json").read_text())==result
+
+@pytest.mark.parametrize("passed",[True,False])
+def test_cli_independent_review(tmp_path,monkeypatch,passed):
+    from codeforge.competition import release_review
+    monkeypatch.setattr(sys,"argv",["codeforge","audit","--source",str(tmp_path),"--run",str(tmp_path),"--out",str(tmp_path/"out")])
+    monkeypatch.setattr(ChatProvider,"from_env",lambda:Generator())
+    monkeypatch.setattr(release_review,"audit_release",lambda *a:{"independent_screen_passed":passed})
+    assert cli.main()==(0 if passed else 2)
+
+def test_cli_audit_requires_run(tmp_path,monkeypatch):
+    monkeypatch.setattr(sys,"argv",["codeforge","audit","--source",str(tmp_path),"--out",str(tmp_path/"out")])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code==2
+
+@pytest.mark.parametrize("exc",[BudgetExceeded("expired"),RunCancelled("stop")])
+def test_solver_patch_validation_preserves_control_flow(tmp_path,monkeypatch,exc):
+    task=tmp_path/"task"
+    task.mkdir()
+    (task/"instruction.md").write_text("New feature")
+    class Solver:
+        model="fixture"
+        usage=[]
+        def generate(self,*a):return {"patch":"patch"}
+    def validate(*args):raise exc
+    monkeypatch.setattr(e,"validate_patch",validate)
+    if isinstance(exc,RunCancelled):
+        with pytest.raises(RunCancelled):
+            e.evaluate_one(tmp_path,task,Solver(),"a",tmp_path/"out",[],10000,60,1)
+    else:
+        row=e.evaluate_one(tmp_path,task,Solver(),"a",tmp_path/"out",[],10000,60,1)
+        assert row["outcome"]=="error" and row["category"]=="budget_exhausted"
+
+def test_wilson_intervals_disclose_small_samples():
+    assert e.wilson_interval(0,0) is None
+    low,high=e.wilson_interval(6,6)
+    assert 0<low<.8 and high==pytest.approx(1)
+    low,high=e.wilson_interval(3,6)
+    assert low<.5<high
