@@ -37,3 +37,21 @@ test("project navigation reaches every workspace section",async({page},testInfo)
  }
 });
 test("live generation summary reflects budget inputs",async({page})=>{await page.goto("/#/factory");await page.getByLabel("Target task count").fill("12");await expect(page.getByText("12",{exact:true})).toBeVisible();await page.getByLabel("Maximum tokens").fill("25000");await expect(page.getByText("25,000",{exact:true})).toBeVisible();});
+
+test("populated workspaces visual review",async({page},testInfo)=>{
+ await load(page);
+ for(const route of ["validation","inspector","benchmarks","diversity","reports","exports","workspace"]){
+  await page.evaluate(r=>{location.hash="#/"+r},route);
+  await expect(page.getByRole("heading",{level:1})).toBeVisible();
+  await expect(page.getByText("Imported JSON · unverified provenance",{exact:true})).toBeVisible();
+  await page.screenshot({path:testInfo.outputPath("fixture-"+route+".png"),fullPage:true});
+ }
+});
+test("keyboard skip link and navigation focus",async({page})=>{
+ await page.goto("/#/workspace");
+ await page.keyboard.press("Tab");
+ const skip=page.getByRole("link",{name:"Skip to content"});
+ await expect(skip).toBeFocused();
+ await page.keyboard.press("Enter");
+ await expect(page.locator("#main-content")).toBeFocused();
+});
