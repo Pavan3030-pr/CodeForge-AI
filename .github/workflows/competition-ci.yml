@@ -23,7 +23,7 @@ jobs:
       - run: pytest -q tests/test_competition.py tests/test_competition_api.py tests/test_competition_process.py tests/test_competition_workflows.py tests/test_competition_artifacts.py tests/test_competition_boundaries.py tests/test_competition_infrastructure.py tests/test_shared_contracts.py --cov=codeforge --cov-report=
       - run: harbor --version
       - run: coverage run --append --source=codeforge scripts/harbor_smoke.py
-      - run: coverage report --include="*/codeforge/competition/*" -m
+      - run: coverage report --include="*/codeforge/competition/*" --fail-under=100 -m
       - run: coverage json -o competition-coverage.json
       - uses: actions/upload-artifact@v4
         if: always()
