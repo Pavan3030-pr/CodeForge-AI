@@ -195,6 +195,25 @@ with TestClient(create_app(out/"api.sqlite",competition_factory=EvidenceFixtureS
     assert len(restored)==1 and provenance["reusedTasks"]==["click-task-001"]
     assert artifacts.verify_task(recovered,restored[0]).is_dir()
     print("HARBOR_CHECKPOINT_FIXTURE_VALIDATED reused=1")
+    # Independently tamper actual fixture metadata and trials, then restore originals.
+    from copy import deepcopy
+    original=json.loads(original_manifest)
+    for field,value in (("candidate","../bad"),("validation_dir","bad"),("oracle_repeats",[]),("mutations",[])):
+        changed=deepcopy(original)
+        changed["accepted"][0][field]=value
+        manifest_path.write_text(json.dumps(changed))
+        assert client.get(base+"/report").json()["verified"]==0,field
+    manifest_path.write_text(original_manifest)
+    changed=deepcopy(original)
+    changed["accepted"][0]["nop"]["evidence_sha256"]["result"]="0"*64
+    manifest_path.write_text(json.dumps(changed))
+    assert client.get(base+"/packages/click-task-001").status_code==409
+    manifest_path.write_text(original_manifest)
+    changed=deepcopy(original)
+    changed["accepted"][0]["oracle"]["reward"]=0.5
+    manifest_path.write_text(json.dumps(changed))
+    assert client.get(base+"/report").json()["verified"]==0
+    manifest_path.write_text(original_manifest)
     modified=api_root/rid/"output/tasks/click-task-001/instruction.md"
     modified.write_text("Tampered package")
     assert client.get(base+"/packages/click-task-001").status_code==409
