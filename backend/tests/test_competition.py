@@ -212,3 +212,24 @@ def test_source_guard_detects_added_sensitive_capabilities():
         check_source_change("def f(): return 1","import subprocess\ndef f(): return 2")
     with pytest.raises(ValueError):
         check_source_change("import os\ndef f(): return 1","import os\ndef f(): return os.getenv('KEY')")
+
+def test_calibration_requires_complete_distinct_live_trials():
+    rows=[{**solver_row(m,"pass",1),"providerModel":m,"repetition":i} for m in ("a","b") for i in range(1,4)]
+    assert calibrate(rows,6)[0]["observedDifficulty"]=="easy"
+    assert calibrate(rows,8)[0]["observedDifficulty"]=="unrated"
+    assert calibrate([dict(r,fixture=True) for r in rows],6)[0]["observedDifficulty"]=="unrated"
+    assert calibrate([dict(r,providerModel="same") for r in rows],6)[0]["observedDifficulty"]=="unrated"
+    assert calibrate([rows[0]]*6,6)[0]["observedDifficulty"]=="unrated"
+
+def test_invalid_solution_has_no_fabricated_reward():
+    rows=[solver_row("a","pass",1),solver_row("a","fail",None)]
+    s=summarize(rows)[0]
+    assert s["pass_rate_valid"]==.5 and s["mean_reward_valid"]==1
+    assert s["observed_rewards"]==1
+
+def test_duplicate_solver_aliases_rejected(monkeypatch):
+    config=[{"id":ident,"endpoint":"https://example.com/v1/chat/completions","model":"same","key_env":"TEST_KEY"} for ident in ("one","two")]
+    monkeypatch.setenv("CODEFORGE_SOLVER_MODELS",json.dumps(config))
+    monkeypatch.setenv("TEST_KEY","test")
+    with pytest.raises(ValueError,match="Duplicate solver model"):
+        models_from_env()

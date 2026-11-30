@@ -31,6 +31,7 @@ def models_from_env():
     if not isinstance(config,list) or not 1<=len(config)<=5:
         raise ValueError("Configure 1–5 solver models in CODEFORGE_SOLVER_MODELS")
     result={}
+    identities=set()
     for item in config:
         if not isinstance(item,dict) or set(item)!={"id","endpoint","model","key_env"}:
             raise ValueError("Each solver needs id, endpoint, model and key_env")
@@ -43,6 +44,12 @@ def models_from_env():
         key=os.getenv(key_name)
         if not key:
             raise ValueError("A configured solver key is missing")
+        if not isinstance(item["model"],str) or not item["model"].strip() or len(item["model"])>200 or not isinstance(item["endpoint"],str):
+            raise ValueError("Invalid solver endpoint or model")
+        identity=item["model"].strip().casefold()
+        if identity in identities:
+            raise ValueError("Duplicate solver model identity")
+        identities.add(identity)
         result[ident]=ChatProvider(item["endpoint"],key,item["model"])
     return result
 
@@ -58,6 +65,9 @@ def classify_trial(trial):
     if trial["reward"]==1 and not trial["feature"]["failed"]:
         return "pass","all_requirements_passed"
     return "fail","feature_failure"
+
+class InvalidSolution(Exception):
+    pass
 
 def evaluate_one(root, task, provider, model_id, out, segments, tokens, seconds, repetition, fixture=False):
     out.mkdir(parents=True)
@@ -79,9 +89,13 @@ def evaluate_one(root, task, provider, model_id, out, segments, tokens, seconds,
     try:
         raw=provider.generate("independent benchmark solver",prompt,budget)
         patch=raw.get("patch")
-        if not isinstance(patch,str):
-            raise ValueError("Invalid solver patch")
-        validate_patch(root,patch)
+        try:
+            if not isinstance(patch,str):
+                raise ValueError("Invalid solver patch")
+            validate_patch(root,patch)
+        except (ValueError,RuntimeError,SyntaxError):
+            rec.update(outcome="fail",category="invalid_solution")
+            raise InvalidSolution from None
         (out/"solver.patch").write_text(patch)
         variant=out/"evaluation-task"
         shutil.copytree(task,variant)
@@ -90,6 +104,8 @@ def evaluate_one(root, task, provider, model_id, out, segments, tokens, seconds,
         rec["outcome"],rec["category"]=classify_trial(trial)
         rec["reward"]=trial["reward"]
         rec["trial"]=trial
+    except InvalidSolution:
+        pass
     except BudgetExceeded:
         rec["category"]="budget_exhausted"
     except ProviderFailure as exc:
@@ -116,33 +132,37 @@ def summarize(records):
     result=[]
     for model, rows in sorted(grouped.items()):
         valid=[r for r in rows if r["outcome"]!="error"]
-        result.append({"model":model,"attempts":len(rows),"valid":len(valid),
+        observed=[r for r in valid if r["reward"] is not None]
+        result.append({"model":model,"attempts":len(rows),"valid":len(valid),"observed_rewards":len(observed),
             "passed":sum(r["outcome"]=="pass" for r in rows),
             "failed":sum(r["outcome"]=="fail" for r in rows),
             "errors":len(rows)-len(valid),
             "pass_rate_all_attempts":sum(r["outcome"]=="pass" for r in rows)/len(rows),
             "pass_rate_valid":sum(r["outcome"]=="pass" for r in valid)/len(valid) if valid else None,
-            "mean_reward_valid":sum(r["reward"] for r in valid)/len(valid) if valid else None,
+            "mean_reward_valid":sum(r["reward"] for r in observed)/len(observed) if observed else None,
             "tokens_reported":sum(r["tokens"] for r in rows),
             "mean_duration_ms":round(sum(r["durationMs"] for r in rows)/len(rows)),
             "cost_usd":sum(r["costUsd"] for r in rows) if all(r["costUsd"] is not None for r in rows) else None})
     return result
 
-def calibrate(records):
+def calibrate(records,expected_per_task=None):
     tasks=defaultdict(list)
     for row in records:
         tasks[row["taskId"]].append(row)
     result=[]
     for task, rows in sorted(tasks.items()):
         valid=[r for r in rows if r["outcome"]!="error"]
-        models={r["model"] for r in valid}
+        models={r.get("providerModel",r["model"]).casefold() for r in valid}
+        identities=[(r["model"],r.get("repetition",i+1)) for i,r in enumerate(valid)]
+        complete=expected_per_task is None or len(rows)==expected_per_task
+        distinct_trials=len(set(identities))==len(identities)
         pass_rate=sum(r["outcome"]=="pass" for r in valid)/len(valid) if valid else None
         # Small observed sample, not psychometric calibration.
         label="unrated"
-        if len(valid)>=6 and len(models)>=2 and len(valid)==len(rows):
+        if complete and distinct_trials and len(valid)>=6 and len(models)>=2 and len(valid)==len(rows) and not any(r.get("fixture") for r in rows):
             label="easy" if pass_rate>=.8 else "hard" if pass_rate<.3 else "medium"
         result.append({"taskId":task,"observedDifficulty":label,"validTrials":len(valid),
-                       "distinctModels":len(models),"passRate":pass_rate,"fixture":any(r.get("fixture") for r in rows)})
+                       "distinctModels":len(models),"passRate":pass_rate,"complete":complete,"fixture":any(r.get("fixture") for r in rows)})
     return result
 
 def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3, fixture=False):
@@ -179,7 +199,7 @@ def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3,
             "budget_per_attempt":{"tokens":tokens,"seconds":seconds},"repetitions":repetitions,
             "models":list(models),"tasks":[t.name for t in tasks],
             "expected_attempts":len(tasks)*len(models)*repetitions,"records":rows,
-            "summary":summarize(rows),"difficulty":calibrate(rows)})
+            "summary":summarize(rows),"difficulty":calibrate(rows,len(models)*repetitions)})
     save()
     for repetition in range(1,repetitions+1):
         for task in tasks:
