@@ -141,3 +141,8 @@ input::placeholder{color:#6b5a4a;opacity:1}.brand-dot{color:#943b23}.eyebrow,.mi
 .model-comparison dt{color:#62584f}.model-comparison dd{margin:0;font-weight:700;text-align:right}
 @media(max-width:1100px){.command-trigger kbd{display:none}.model-comparison{grid-template-columns:minmax(100px,1fr) minmax(160px,1.6fr);gap:12px}.model-comparison dl{grid-column:1/-1;grid-template-columns:auto 1fr auto 1fr}.model-comparison dd{text-align:left}}
 @media(max-width:780px){.command-trigger{padding:7px;min-width:40px;min-height:40px}.command-trigger span{display:none}.project-shell .topbar-actions{gap:5px}.model-comparison{grid-template-columns:1fr;gap:10px}.model-comparison dl{grid-template-columns:auto 1fr;grid-column:auto}.chart-detail{font-size:11px}.diff-toolbar .action-row{flex-wrap:wrap}.diff-toolbar .button{min-height:40px}.timeline li{gap:8px}}
+
+/* Keep the skip link visually hidden until it has keyboard focus. */
+.skip-link:not(:focus){clip-path:inset(50%);width:1px;height:1px;padding:0;overflow:hidden;white-space:nowrap}
+.diff-mobile-note{display:none}
+@media(max-width:780px){.diff-mobile-note{display:block;font-size:12px;color:#62584f;padding:10px 12px;background:#eae3d6;border:1px solid #dcd5c8;border-top:0}.diff-grid{min-width:0;grid-template-columns:1fr}.diff-heading{display:none}.diff-row{display:contents}.diff-line{min-height:29px}.diff-line:nth-child(2){border-left:0}.diff-line.diff-empty,.diff-line.diff-context:nth-child(2){display:none}.diff-line code{font-size:12px}.diff-line.diff-added,.diff-line.diff-removed{border-left:3px solid currentColor}.diff-scroll{max-height:490px}}
