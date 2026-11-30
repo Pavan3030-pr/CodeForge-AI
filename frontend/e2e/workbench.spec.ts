@@ -22,3 +22,5 @@ test("successful API run and evidence retrieval",async({page})=>{
 test("settings clear evidence and confirm health",async({page})=>{
  await load(page);await page.evaluate(()=>{location.hash="#/settings"});await page.route("**/api/v1/health",r=>r.fulfill({json:{status:"ok"}}));await page.getByRole("button",{name:"Check connection"}).click();await expect(page.getByText("Backend health confirmed")).toBeVisible();await page.getByLabel("Confirm clearing loaded evidence").check();await page.getByRole("button",{name:"Clear evidence session"}).click();await page.evaluate(()=>{location.hash="#/validation"});await expect(page.getByRole("heading",{name:"No run evidence loaded"})).toBeVisible();
 });
+
+test("redesign screenshots",async({page},testInfo)=>{for(const route of ["","workspace","factory","validation"]){await page.goto("/#/"+route);await expect(page.getByRole("heading",{level:1})).toBeVisible();await page.screenshot({path:testInfo.outputPath((route||"landing")+".png"),fullPage:true});}});
