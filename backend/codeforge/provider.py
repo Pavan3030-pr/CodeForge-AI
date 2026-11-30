@@ -1,5 +1,7 @@
 import json
 import os
+import time
+from urllib.error import HTTPError, URLError
 from typing import Protocol
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlsplit
@@ -12,6 +14,11 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
+class ProviderFailure(RuntimeError):
+    def __init__(self, category):
+        self.category = category
+        super().__init__(category)
+
 class ChatProvider:
     """Server-side, OpenAI-compatible chat completions endpoint."""
     def __init__(self, endpoint: str, key: str, model: str):
@@ -19,6 +26,7 @@ class ChatProvider:
         if url.scheme != "https" or not url.hostname or url.username or url.password or url.fragment:
             raise ValueError("Provider endpoint must use HTTPS")
         self.endpoint, self.key, self.model = endpoint, key, model
+        self.usage = []
 
     @classmethod
     def from_env(cls):
@@ -40,15 +48,34 @@ class ChatProvider:
             "max_tokens": limit, "temperature": 0.2}
         request = Request(self.endpoint, data=json.dumps(body).encode(), method="POST",
                           headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
+        start = time.monotonic()
         try:
             with build_opener(NoRedirect()).open(request, timeout=budget.seconds(90)) as res:
                 payload = json.loads(res.read(1024 * 1024))
-            budget.charge(payload["usage"]["total_tokens"])
+            usage = payload["usage"]
+            total = usage["total_tokens"]
+            budget.charge(total)
+            record = {"role": role, "model": self.model, "total_tokens": total,
+                      "input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens"),
+                      "cost_usd": None, "duration_ms": round((time.monotonic()-start)*1000)}
+            for field in ("input_tokens","output_tokens"):
+                if type(record[field]) is not int or record[field] < 0:
+                    record[field] = None
+            # Only record a monetary value explicitly reported by the provider.
+            cost = usage.get("cost")
+            if type(cost) in (int,float) and 0 <= cost < float("inf"):
+                record["cost_usd"] = cost
+            self.usage.append(record)
             value = json.loads(payload["choices"][0]["message"]["content"])
         except BudgetExceeded:
             raise
+        except HTTPError as exc:
+            category = "provider_auth" if exc.code in (401,403) else "provider_rate_limit" if exc.code == 429 else "provider_http"
+            raise ProviderFailure(category) from None
+        except (TimeoutError, URLError):
+            raise ProviderFailure("provider_transport") from None
         except Exception:
-            raise RuntimeError("AI provider failed or returned invalid JSON/usage") from None
+            raise ProviderFailure("provider_invalid_response") from None
         if not isinstance(value, dict):
-            raise ValueError("Agent response must be a JSON object")
+            raise ProviderFailure("provider_invalid_response")
         return value

@@ -89,3 +89,49 @@ def test_repository_retrieval_and_review(tmp_path):
             return {"verdict":"novel","rationale":"Unknown","citations":[{"path":"fake","start":1,"end":2}]}
     with pytest.raises(ValueError,match="Unverifiable"):
         review_candidate(BadReviewer(),Budget(10000,60),spec,segments,"a"*40,[])
+
+from codeforge.competition.evaluation import summarize, calibrate, classify_trial, package_hashes, models_from_env, compare_generation
+import json
+
+def solver_row(model, outcome, reward, cost=None):
+    return {"taskId":"click-task-001","model":model,"outcome":outcome,"reward":reward,
+            "costUsd":cost,"tokens":100,"durationMs":200,"fixture":False}
+
+def test_summary_distinguishes_errors_and_incomplete_cost():
+    rows=[solver_row("a","pass",1,.1),solver_row("a","fail",.5,.2),solver_row("a","error",None)]
+    result=summarize(rows)[0]
+    assert result["pass_rate_all_attempts"]==pytest.approx(1/3)
+    assert result["pass_rate_valid"]==.5
+    assert result["mean_reward_valid"]==.75
+    assert result["errors"]==1 and result["cost_usd"] is None
+
+def test_calibration_requires_complete_sample():
+    rows=[solver_row(m,"pass",1) for m in ("a","b") for _ in range(3)]
+    assert calibrate(rows)[0]["observedDifficulty"]=="easy"
+    assert calibrate(rows[:3])[0]["observedDifficulty"]=="unrated"
+    assert calibrate(rows+[solver_row("b","error",None)])[0]["observedDifficulty"]=="unrated"
+
+def test_regression_failure_overrides_reward():
+    assert classify_trial({"reward":1,"regression":{"failed":["old"]},"feature":{"failed":[]}})==("fail","regression_failure")
+
+def test_package_integrity(tmp_path):
+    (tmp_path/"instruction.md").write_text("original")
+    old=package_hashes(tmp_path)
+    (tmp_path/"instruction.md").write_text("modified")
+    assert package_hashes(tmp_path)!=old
+    (tmp_path/"linked").symlink_to(tmp_path/"instruction.md")
+    with pytest.raises(ValueError):
+        package_hashes(tmp_path)
+
+def test_solver_configuration_rejects_missing_secret(monkeypatch):
+    monkeypatch.setenv("CODEFORGE_SOLVER_MODELS",json.dumps([{"id":"a","endpoint":"https://example.com/v1/chat/completions","model":"example","key_env":"MISSING_KEY"}]))
+    monkeypatch.delenv("MISSING_KEY",raising=False)
+    with pytest.raises(ValueError,match="missing"):
+        models_from_env()
+    monkeypatch.setenv("MISSING_KEY","test-secret")
+    assert models_from_env()["a"].model=="example"
+
+def test_comparison_preserves_unknown(tmp_path):
+    (tmp_path/"manifest.json").write_text(json.dumps({"attempts":[{"candidate":"candidates/1-1","status":"rejected"}]}))
+    result=compare_generation(tmp_path)
+    assert result["first_matrix_observed"]==0 and result["records"][0]["matrix_passed"] is None

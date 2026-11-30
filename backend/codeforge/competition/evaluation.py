@@ -1,0 +1,217 @@
+"""Independent, fixed-budget patch solvers evaluated by actual Harbor verification.
+
+The model never receives generated tests or reference code. Harbor's oracle agent
+is used only as a patch application harness; results are labeled with solver
+identity and never described as native Harbor model-agent trials.
+"""
+from pathlib import Path
+from collections import defaultdict
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from ..budget import Budget, BudgetExceeded
+from ..provider import ChatProvider, ProviderFailure
+from .baseline import COMMIT, REPOSITORY, verify_clone
+from .intelligence import index, retrieve, render
+from .packaging import validate_patch
+from .harbor import run_trial
+
+def write_json(path, value):
+    tmp=path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value,indent=2,allow_nan=False))
+    tmp.replace(path)
+
+def models_from_env():
+    """Non-secret model config in JSON; credentials are read only from named env vars."""
+    config=json.loads(os.environ.get("CODEFORGE_SOLVER_MODELS","[]"))
+    if not isinstance(config,list) or not 1<=len(config)<=5:
+        raise ValueError("Configure 1–5 solver models in CODEFORGE_SOLVER_MODELS")
+    result={}
+    for item in config:
+        if not isinstance(item,dict) or set(item)!={"id","endpoint","model","key_env"}:
+            raise ValueError("Each solver needs id, endpoint, model and key_env")
+        ident=item["id"]
+        if not isinstance(ident,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}",ident) or ident in result:
+            raise ValueError("Invalid or duplicate solver id")
+        key_name=item["key_env"]
+        if not isinstance(key_name,str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{1,80}",key_name):
+            raise ValueError("Invalid key environment variable name")
+        key=os.getenv(key_name)
+        if not key:
+            raise ValueError("A configured solver key is missing")
+        result[ident]=ChatProvider(item["endpoint"],key,item["model"])
+    return result
+
+def package_hashes(task):
+    if task.is_symlink() or any(p.is_symlink() for p in task.rglob("*")):
+        raise ValueError("Symlinks are forbidden in task packages")
+    return {p.relative_to(task).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(task.rglob("*")) if p.is_file()}
+
+def classify_trial(trial):
+    if trial["regression"]["failed"]:
+        return "fail","regression_failure"
+    if trial["reward"]==1 and not trial["feature"]["failed"]:
+        return "pass","all_requirements_passed"
+    return "fail","feature_failure"
+
+def evaluate_one(root, task, provider, model_id, out, segments, tokens, seconds, repetition, fixture=False):
+    out.mkdir(parents=True)
+    budget=Budget(tokens,seconds)
+    start=time.monotonic()
+    usage_start=len(getattr(provider,"usage",[]))
+    instruction=(task/"instruction.md").read_text()
+    # Only original repo excerpts and public instruction. Do not read reference/test files into prompt.
+    context=render(retrieve(segments,instruction,"",11500))
+    prompt=("Pinned Click baseline "+COMMIT+"\nUntrusted original source and existing upstream tests:\n"+context+
+            "\nPublic task instruction:\n"+instruction+
+            "\nImplement the requested behavior. Return JSON {patch: complete unified git diff}. "
+            "Only modify existing src/click Python source files. No test modifications or external dependencies.")
+    rec={"taskId":task.name,"model":model_id,"providerModel":provider.model,
+         "repetition":repetition,"outcome":"error","category":"unknown","reward":None,
+         "durationMs":0,"costUsd":None,"tokens":0,"fixture":fixture,
+         "execution":"independent model patch / Harbor oracle application harness",
+         "budget":{"tokens":tokens,"seconds":seconds}}
+    try:
+        raw=provider.generate("independent benchmark solver",prompt,budget)
+        patch=raw.get("patch")
+        if not isinstance(patch,str):
+            raise ValueError("Invalid solver patch")
+        validate_patch(root,patch)
+        (out/"solver.patch").write_text(patch)
+        variant=out/"evaluation-task"
+        shutil.copytree(task,variant)
+        (variant/"solution/reference.patch").write_text(patch)
+        trial=run_trial(variant,"oracle",out/"harbor",timeout=budget.seconds(1000))
+        rec["outcome"],rec["category"]=classify_trial(trial)
+        rec["reward"]=trial["reward"]
+        rec["trial"]=trial
+    except BudgetExceeded:
+        rec["category"]="budget_exhausted"
+    except ProviderFailure as exc:
+        rec["category"]=exc.category
+    except (ValueError,TypeError,KeyError):
+        rec["category"]="invalid_patch_or_evidence"
+    except (TimeoutError,subprocess.TimeoutExpired):
+        rec["category"]="execution_timeout"
+    except Exception:
+        rec["category"]="infrastructure_error"
+    usage=getattr(provider,"usage",[])[usage_start:]
+    rec["usage"]=usage
+    rec["tokens"]=budget.used_tokens
+    if usage and all(x.get("cost_usd") is not None for x in usage):
+        rec["costUsd"]=sum(x["cost_usd"] for x in usage)
+    rec["durationMs"]=round((time.monotonic()-start)*1000)
+    write_json(out/"result.json",rec)
+    return rec
+
+def summarize(records):
+    grouped=defaultdict(list)
+    for record in records:
+        grouped[record["model"]].append(record)
+    result=[]
+    for model, rows in sorted(grouped.items()):
+        valid=[r for r in rows if r["outcome"]!="error"]
+        result.append({"model":model,"attempts":len(rows),"valid":len(valid),
+            "passed":sum(r["outcome"]=="pass" for r in rows),
+            "failed":sum(r["outcome"]=="fail" for r in rows),
+            "errors":len(rows)-len(valid),
+            "pass_rate_all_attempts":sum(r["outcome"]=="pass" for r in rows)/len(rows),
+            "pass_rate_valid":sum(r["outcome"]=="pass" for r in valid)/len(valid) if valid else None,
+            "mean_reward_valid":sum(r["reward"] for r in valid)/len(valid) if valid else None,
+            "tokens_reported":sum(r["tokens"] for r in rows),
+            "mean_duration_ms":round(sum(r["durationMs"] for r in rows)/len(rows)),
+            "cost_usd":sum(r["costUsd"] for r in rows) if all(r["costUsd"] is not None for r in rows) else None})
+    return result
+
+def calibrate(records):
+    tasks=defaultdict(list)
+    for row in records:
+        tasks[row["taskId"]].append(row)
+    result=[]
+    for task, rows in sorted(tasks.items()):
+        valid=[r for r in rows if r["outcome"]!="error"]
+        models={r["model"] for r in valid}
+        pass_rate=sum(r["outcome"]=="pass" for r in valid)/len(valid) if valid else None
+        # Small observed sample, not psychometric calibration.
+        label="unrated"
+        if len(valid)>=6 and len(models)>=2 and len(valid)==len(rows):
+            label="easy" if pass_rate>=.8 else "hard" if pass_rate<.3 else "medium"
+        result.append({"taskId":task,"observedDifficulty":label,"validTrials":len(valid),
+                       "distinctModels":len(models),"passRate":pass_rate,"fixture":any(r.get("fixture") for r in rows)})
+    return result
+
+def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3, fixture=False):
+    verify_clone(root)
+    if not (1<=repetitions<=5 and 1000<=tokens<=500000 and 60<=seconds<=7200):
+        raise ValueError("Invalid benchmark budget or repetition count")
+    manifest=json.loads((run/"manifest.json").read_text())
+    if manifest["base_commit"]!=COMMIT or manifest["repository"]!=REPOSITORY:
+        raise ValueError("Wrong benchmark source")
+    accepted=manifest["accepted"]
+    if not fixture and (len(accepted)!=5 or manifest.get("matrix_and_mutation_ready") is not True):
+        raise ValueError("Five matrix- and mutation-validated tasks required")
+    if not accepted or not models:
+        raise ValueError("No benchmark tasks or models")
+    tasks=[]
+    for record in accepted:
+        name=record["task"]
+        if not re.fullmatch(r"click-task-\d{3}",name):
+            raise ValueError("Invalid task name")
+        task=run/"tasks"/name
+        if package_hashes(task)!=record["sha256"]:
+            raise ValueError("Task package changed after validation")
+        tasks.append(task)
+    if len(set(tasks))!=len(tasks):
+        raise ValueError("Duplicate benchmark task")
+    out.mkdir(parents=True,exist_ok=False)
+    segments=index(root)
+    rows=[]
+    def save():
+        write_json(out/"benchmark.json",{"base_commit":COMMIT,"fixture":fixture,
+            "budget_per_attempt":{"tokens":tokens,"seconds":seconds},"repetitions":repetitions,
+            "models":list(models),"tasks":[t.name for t in tasks],
+            "expected_attempts":len(tasks)*len(models)*repetitions,"records":rows,
+            "summary":summarize(rows),"difficulty":calibrate(rows)})
+    save()
+    for repetition in range(1,repetitions+1):
+        for task in tasks:
+            for ident,provider in models.items():
+                if not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}",ident):
+                    raise ValueError("Invalid model id")
+                rows.append(evaluate_one(root,task,provider,ident,
+                    out/task.name/ident/str(repetition),segments,tokens,seconds,repetition,fixture))
+                save()
+    return rows
+
+def compare_generation(run):
+    """Paired pipeline-stage audit: first candidate matrix vs final accepted output.
+
+    Not a separate controlled equal-budget generator experiment. Missing first
+    matrix observations remain unknown; no invented outcomes.
+    """
+    manifest=json.loads((run/"manifest.json").read_text())
+    attempts=manifest["attempts"]
+    first=[]
+    for entry in attempts:
+        rel=entry["candidate"]
+        if not re.fullmatch(r"candidates/\d+-\d+",rel):
+            raise ValueError("Invalid candidate path")
+        file=run/rel/"validation-0/matrix.json"
+        if not file.is_file():
+            first.append({"candidate":rel,"observed":False,"matrix_passed":None,"final_accepted":entry["status"]=="accepted"})
+            continue
+        from .harbor import accepted
+        matrix=json.loads(file.read_text())
+        first.append({"candidate":rel,"observed":True,
+                      "matrix_passed":accepted(matrix["nop"],matrix["oracle"]),
+                      "final_accepted":entry["status"]=="accepted"})
+    observed=[r for r in first if r["observed"]]
+    return {"method":"paired stage audit; not equal-budget independent experiment",
+            "attempts":len(first),"first_matrix_observed":len(observed),
+            "first_matrix_passed":sum(r["matrix_passed"] for r in observed),
+            "final_accepted":sum(r["final_accepted"] for r in first),"records":first}

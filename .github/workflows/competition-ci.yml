@@ -31,4 +31,6 @@ jobs:
             backend/competition-smoke/baseline/
             backend/competition-smoke/candidate/
             backend/competition-smoke/smoke-result.json
+            backend/competition-smoke/benchmark/
+            backend/competition-smoke/comparison.json
           if-no-files-found: ignore

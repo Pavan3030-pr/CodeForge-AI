@@ -73,7 +73,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline):
             repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,raw["patches"],folder,budget)
             return task,{"sha256":hashes,"nop":nop,"oracle":oracle,"oracle_repeats":repeats,"mutations":mutations,
                 "traceability":attach_observations(trace,nop,oracle),"repairs":repairs,
-                "validation_dir":str(folder.relative_to(candidate))}
+                "validation_dir":str(folder.relative_to(candidate)), "first_matrix_passed":iteration==0}
         if iteration:
             break
         target=repair_target(nop,oracle)
@@ -107,7 +107,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200):
     task_root.mkdir()
     def save_manifest():
         write_json(out/"manifest.json",{"repository":REPOSITORY,"base_commit":COMMIT,"upstream_commit":upstream_sha,
-            "model":provider.model,"tokens_reported":budget.used_tokens,"accepted":records,"attempts":attempts,
+            "model":provider.model,"tokens_reported":budget.used_tokens,"provider_usage":getattr(provider,"usage",[]),"accepted":records,"attempts":attempts,
             "matrix_and_mutation_ready":len(records)==5,"submission_ready":False,
             "remaining_release_checks":["live-model evidence review","independent novelty review","official submission audit"]})
     save_manifest()

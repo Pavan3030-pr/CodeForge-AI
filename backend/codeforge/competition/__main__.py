@@ -2,15 +2,31 @@ import argparse
 from pathlib import Path
 from .baseline import prepare_clone, run_baseline
 from .factory import run_live
+from .evaluation import benchmark, models_from_env, compare_generation, write_json
 
 def main():
     parser=argparse.ArgumentParser(description="CodeForge Innodata Click / Harbor factory")
-    parser.add_argument("action",choices=["baseline","generate"])
-    parser.add_argument("--source",type=Path,required=True)
+    parser.add_argument("action",choices=["baseline","generate","benchmark","compare"])
+    parser.add_argument("--source",type=Path)
+    parser.add_argument("--run",type=Path,help="Completed competition run directory")
+    parser.add_argument("--repetitions",type=int,default=3)
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--tokens",type=int,default=500000)
     parser.add_argument("--seconds",type=int,default=7200)
     args=parser.parse_args()
+    if args.action=="compare":
+        if not args.run:
+            parser.error("--run required")
+        args.out.mkdir(parents=True,exist_ok=False)
+        write_json(args.out/"comparison.json",compare_generation(args.run))
+        return 0
+    if not args.source:
+        parser.error("--source required")
+    if args.action=="benchmark":
+        if not args.run:
+            parser.error("--run required")
+        rows=benchmark(args.source,args.run,args.out,models_from_env(),args.tokens,args.seconds,args.repetitions)
+        return 0 if all(r["outcome"]!="error" for r in rows) else 2
     if args.action=="baseline":
         result=run_baseline(prepare_clone(args.source),args.out)
         print(f"Baseline: {len(result['passed'])} passed, {len(result['skipped'])} expected platform skips")

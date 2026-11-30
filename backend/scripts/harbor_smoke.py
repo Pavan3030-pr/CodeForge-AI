@@ -72,3 +72,41 @@ assert all(x["nop_failed"] and x["oracle_passed"] for x in evidence["traceabilit
 (out/"smoke-result.json").write_text(json.dumps({"fixture_only":True,"upstream_review_fixture":review,**evidence},indent=2))
 print("HARBOR_SMOKE_VALIDATED",evidence["nop"]["reward"],evidence["oracle"]["reward"])
 print("HARBOR_STRENGTH_VALIDATED oracle=3/3 mutants=3/3 repair=1/1 trace=2/2")
+
+# Exercise the same independent solver evaluator against the validated fixture.
+# The two providers deliberately return different implementations, not live model outputs.
+from codeforge.competition.evaluation import benchmark, compare_generation, package_hashes
+import shutil
+
+class SolverFixture:
+    def __init__(self, expression, model):
+        self.expression=expression
+        self.model=model
+        self.usage=[]
+    def generate(self,role,prompt,budget):
+        assert role=="independent benchmark solver"
+        assert tests not in prompt and patch_for("value * 2") not in prompt
+        assert "test_positive" not in prompt and "Reference patch:" not in prompt
+        budget.charge(100)
+        self.usage.append({"total_tokens":100,"cost_usd":None})
+        return {"patch":patch_for(self.expression)}
+
+run=out/"benchmark-input"
+(run/"tasks").mkdir(parents=True)
+target=run/"tasks/click-task-001"
+shutil.copytree(task,target)
+(run/"candidates/1-1").mkdir(parents=True)
+shutil.copytree(candidate/"validation-0",run/"candidates/1-1/validation-0")
+from codeforge.competition.baseline import COMMIT, REPOSITORY
+(run/"manifest.json").write_text(json.dumps({"base_commit":COMMIT,"repository":REPOSITORY,
+    "accepted":[{"task":target.name,"sha256":package_hashes(target)}],
+    "attempts":[{"candidate":"candidates/1-1","status":"accepted"}]}))
+rows=benchmark(source,run,out/"benchmark",{"fixture-correct":SolverFixture("value * 2","fixture-correct"),
+    "fixture-incorrect":SolverFixture("value * 3","fixture-incorrect")},50000,600,1,fixture=True)
+assert [r["outcome"] for r in rows]==["pass","fail"], rows
+assert rows[0]["reward"]==1 and 0<=rows[1]["reward"]<1
+assert all(r["fixture"] and r["tokens"]==100 and r["costUsd"] is None for r in rows)
+comparison=compare_generation(run)
+assert comparison["first_matrix_passed"]==0 and comparison["final_accepted"]==1
+(out/"comparison.json").write_text(json.dumps(comparison,indent=2))
+print("HARBOR_SOLVER_FIXTURE_VALIDATED correct=pass incorrect=fail comparison=0_to_1")
