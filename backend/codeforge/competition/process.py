@@ -22,12 +22,32 @@ def check():
     if callback:
         callback()
 
+def group_has_live_members(pgid):
+    """POSIX ps fallback for platforms reporting EPERM for zombie-only groups."""
+    result=subprocess.run(["ps","-axo","pgid=,state="],capture_output=True,text=True,timeout=5,check=True)
+    for line in result.stdout.splitlines():
+        fields=line.split()
+        if len(fields)==2 and fields[0]==str(pgid) and not fields[1].startswith("Z"):
+            return True
+    return False
+
+def signal_group(pgid,sig):
+    try:
+        os.killpg(pgid,sig)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # A successful prior TERM may leave a zombie-only group on Darwin.
+        # Never suppress a permission failure while any group member is alive.
+        if group_has_live_members(pgid):
+            raise
+        return False
+    return True
+
 def terminate(process,*,include_descendants=False):
     if process.poll() is not None and not include_descendants:
         return
-    try:
-        os.killpg(process.pid,signal.SIGTERM)
-    except ProcessLookupError:
+    if not signal_group(process.pid,signal.SIGTERM):
         return
     try:
         process.wait(timeout=2)
@@ -37,10 +57,7 @@ def terminate(process,*,include_descendants=False):
         if not include_descendants:
             return
     # A reaped leader does not imply that its original process group is empty.
-    try:
-        os.killpg(process.pid,signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    signal_group(process.pid,signal.SIGKILL)
     process.wait()
 
 MAX_OUTPUT_BYTES=16*1024*1024

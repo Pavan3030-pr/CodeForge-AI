@@ -98,3 +98,24 @@ def test_terminate_graceful_exit_without_descendants(monkeypatch):
     monkeypatch.setattr(process.os,"killpg",lambda pid,sig:signals.append((pid,sig)))
     process.terminate(child)
     assert signals==[(12345,signal.SIGTERM)]
+
+@pytest.mark.parametrize("lines,live",[
+    ("123 Z+\n124 S\n",False),("123 S\n",True),("malformed\n",False),("",False)])
+def test_live_group_inventory(monkeypatch,lines,live):
+    from codeforge.competition import process
+    monkeypatch.setattr(process.subprocess,"run",lambda *a,**kw:subprocess.CompletedProcess([],0,lines,""))
+    assert process.group_has_live_members(123) is live
+
+@pytest.mark.parametrize("live",[False,True])
+def test_signal_permission_error_is_not_silently_ignored(monkeypatch,live):
+    from codeforge.competition import process
+    import signal
+    def denied(*args):
+        raise PermissionError("operation not permitted")
+    monkeypatch.setattr(process.os,"killpg",denied)
+    monkeypatch.setattr(process,"group_has_live_members",lambda pgid:live)
+    if live:
+        with pytest.raises(PermissionError):
+            process.signal_group(123,signal.SIGKILL)
+    else:
+        assert not process.signal_group(123,signal.SIGKILL)
