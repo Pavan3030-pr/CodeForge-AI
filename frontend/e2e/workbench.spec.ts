@@ -43,7 +43,7 @@ test("populated workspaces visual review",async({page},testInfo)=>{
  for(const route of ["validation","inspector","benchmarks","diversity","reports","exports","workspace"]){
   await page.evaluate(r=>{location.hash="#/"+r},route);
   await expect(page.getByRole("heading",{level:1})).toBeVisible();
-  await expect(page.getByText("Imported JSON · unverified provenance",{exact:true})).toBeVisible();
+  await expect(page.locator(".source-bar").getByText("Imported JSON · unverified provenance",{exact:true})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath("fixture-"+route+".png"),fullPage:true});
  }
 });

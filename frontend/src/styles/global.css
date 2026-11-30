@@ -29,3 +29,5 @@
 
 /* Small instructional text must exceed AA normal-text contrast. */
 .eyebrow,.micro-label,.feature-index,.flow-index,.preview-caption,.project-shell .topbar-actions .local,.readiness-row small{color:#6b5a4a}.preview-table-head,.table-wrap table th{color:#554b41}
+
+.feature-index{white-space:nowrap}@media(max-width:780px){.editorial .feature-rows a{grid-template-columns:31px 30px minmax(0,1fr) 15px}}
