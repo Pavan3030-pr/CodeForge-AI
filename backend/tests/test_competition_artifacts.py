@@ -289,7 +289,7 @@ def test_recovery_reverifies_entire_checkpoint(tmp_path,verified_package):
     assert provenance["reusedTasks"]==[record["task"]]
     assert a.verify_task(out,restored[0])==out/"tasks"/record["task"]
 
-@pytest.mark.parametrize("extra",['\n[environment.env]\nTOKEN="\${SECRET}"\n',
+@pytest.mark.parametrize("extra",['\n[environment.env]\nTOKEN="${SECRET}"\n',
     '\n[[environment.mcp_servers]]\nname="untrusted"\n'])
 def test_package_rejects_unapproved_runtime_configuration(verified_package,extra):
     record,package,_=verified_package
