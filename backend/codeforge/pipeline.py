@@ -196,7 +196,7 @@ class Pipeline:
         output["repeatEvidence"] = repeat_records
         output["passport"] = {"commit": source.commit, "referenceSha256": hashlib.sha256(output["referencePatch"].encode()).hexdigest(),
                               "testSha256": hashlib.sha256(output["testPatch"].encode()).hexdigest(),
-                              "baseline": baseline.detail, "originalRegression": original.detail}
+                              "featureTests": baseline.tests, "baseline": baseline.detail, "originalRegression": original.detail}
         if not all(c["outcome"] == "pass" for c in checks):
             return output
         mutations = Mutations.model_validate(self.provider.generate("adversarial mutation",
@@ -248,7 +248,8 @@ class Pipeline:
             workspace(source, path, changes, test_source)
             feature = self.sandbox.run(path, "codeforge_checks", budget)
             regression = self.sandbox.run(path, source.test_dir, budget)
-            if feature.passed and regression.passed and regression.tests == original.tests:
+            if (feature.passed and feature.tests == task["passport"]["featureTests"]
+                    and regression.passed and regression.tests == original.tests):
                 result["outcome"] = "pass"
             elif feature.behavioral_failure or regression.behavioral_failure:
                 result["outcome"] = "fail"

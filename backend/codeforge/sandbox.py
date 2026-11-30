@@ -32,11 +32,11 @@ class DockerSandbox:
         if directory not in {"tests", "test", "codeforge_checks"}:
             raise ValueError("Invalid test directory")
         name = "codeforge-" + uuid.uuid4().hex
-        cmd = ["docker", "run", "--rm", "--pull", "never", "--name", name, "--network", "none", "--read-only",
+        cmd = ["docker", "run", "--pull", "never", "--name", name, "--network", "none", "--read-only",
                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64",
                "--memory", "256m", "--memory-swap", "256m", "--cpus", "1",
                "--user", "65534:65534", "--ulimit", "nofile=128:128", "--tmpfs", "/tmp:rw,noexec,nosuid,size=32m",
-               "--log-driver", "none", "--mount", f"type=bind,source={root.resolve()},target=/workspace,readonly",
+               "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=1", "--log-opt", "compress=false", "--mount", f"type=bind,source={root.resolve()},target=/workspace,readonly",
                self.image, directory]
         proc = None
         try:
@@ -56,7 +56,13 @@ class DockerSandbox:
                     if len(output) > 1024 * 1024:
                         return Result(detail="Sandbox output exceeded 1 MiB")
             proc.wait(timeout=max(.1, deadline - time.monotonic()))
-            tail = output.decode("utf-8", errors="replace")
+            # Retain the stopped container until its separate stdout/stderr logs are read.
+            # Attached streams can interleave or lose their last frame at container exit.
+            logs = subprocess.run(["docker", "logs", name], capture_output=True,
+                                  timeout=budget.seconds(10), check=True)
+            if len(logs.stdout) + len(logs.stderr) > 1024 * 1024:
+                return Result(detail="Sandbox output exceeded 1 MiB")
+            tail = logs.stdout.decode("utf-8", errors="replace")
             records = [s for s in tail.splitlines() if s.startswith("CODEFORGE_RESULT ")]
             if len(records) != 1:
                 return Result(exit_code=proc.returncode, detail="Missing or ambiguous test report")
@@ -76,9 +82,9 @@ class DockerSandbox:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
-                    try:
-                        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10)
-                    except (OSError, subprocess.SubprocessError):
-                        pass
                 if proc.stdout is not None:
                     proc.stdout.close()
+                try:
+                    subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10)
+                except (OSError, subprocess.SubprocessError):
+                    pass
