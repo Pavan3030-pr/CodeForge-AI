@@ -8,7 +8,7 @@ from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, HARBOR_VERSION, read_marker
 from .evaluation import package_hashes
 from .harbor import accepted
-from .quality import mutation_gate, mutation_killed, patch_fingerprint
+from .quality import mutation_gate, mutation_killed, patch_fingerprint, requirement_overlap
 
 class ArtifactError(ValueError):
     pass
@@ -19,7 +19,7 @@ def read_json(path):
     return json.loads(path.read_text())
 
 def safe_child(root, relative):
-    if not isinstance(relative,str) or not relative or "\\" in relative:
+    if root.is_symlink() or not isinstance(relative,str) or not relative or "\\" in relative:
         raise ArtifactError("Invalid artifact path")
     p=Path(relative)
     if p.is_absolute() or ".." in p.parts:
@@ -126,10 +126,13 @@ def report(run):
                             "issues":[str(exc)[:200]]})
     families={r["family"] for r in results if r["verified"]}
     verified=sum(r["verified"] for r in results)
-    ready=verified==5 and len(families)==5 and m.get("matrix_and_mutation_ready") is True
+    from .factory import FAMILIES
+    distinct=all(requirement_overlap(x["requirements"],y["requirements"])<.8
+                 for i,x in enumerate(m["accepted"]) for y in m["accepted"][i+1:])
+    ready=verified==5 and families==set(FAMILIES) and distinct and m.get("matrix_and_mutation_ready") is True
     return {"repository":REPOSITORY,"commit":COMMIT,"harborVersion":HARBOR_VERSION,
             "accepted":len(results),"verified":verified,"required":5,"tasks":results,
-            "fivePackageGate":ready,"submissionReady":False,
+            "fivePackageGate":ready,"distinctRequirementScreen":distinct,"submissionReady":False,
             "remainingReview":m.get("remaining_release_checks",["Independent final submission audit"]),
             "attempts":m.get("attempts",[]),"providerUsage":m.get("provider_usage",[])}
 

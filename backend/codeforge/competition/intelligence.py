@@ -63,16 +63,18 @@ def retrieve(segments, query, focus, limit=11500):
 def render(segments):
     return "".join(f"\n[{s.path}:{s.start}-{s.end}]\n{s.text}\n" for s in segments)
 
-def upstream_snapshot(target):
+def upstream_snapshot(target,budget=None):
     """Resolve the official repository HEAD once; never execute upstream code."""
     target.mkdir()
-    checked(["git","init"],cwd=target)
-    checked(["git","remote","add","origin",REPOSITORY],cwd=target)
-    checked(["git","-c","http.followRedirects=false","fetch","--depth=1","origin","HEAD"],cwd=target)
-    sha=checked(["git","rev-parse","FETCH_HEAD"],cwd=target)
+    def step(args):
+        return checked(args,cwd=target,timeout=budget.seconds(180) if budget else 180)
+    step(["git","init"])
+    step(["git","remote","add","origin",REPOSITORY])
+    step(["git","-c","http.followRedirects=false","fetch","--depth=1","origin","HEAD"])
+    sha=step(["git","rev-parse","FETCH_HEAD"])
     if not re.fullmatch(r"[a-f0-9]{40}",sha):
         raise RuntimeError("Invalid upstream commit")
-    checked(["git","-c","core.hooksPath=/dev/null","checkout","--detach",sha],cwd=target)
+    step(["git","-c","core.hooksPath=/dev/null","checkout","--detach",sha])
     return sha
 
 def review_candidate(provider, budget, spec, segments, upstream_sha, prior):

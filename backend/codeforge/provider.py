@@ -5,7 +5,7 @@ from urllib.error import HTTPError, URLError
 from typing import Protocol
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlsplit
-from .budget import Budget, BudgetExceeded
+from .budget import Budget, BudgetExceeded, RunCancelled
 
 class Provider(Protocol):
     def generate(self, role: str, prompt: str, budget: Budget) -> dict: ...
@@ -69,7 +69,7 @@ class ChatProvider:
                 record["cost_usd"] = cost
             self.usage.append(record)
             value = json.loads(payload["choices"][0]["message"]["content"])
-        except BudgetExceeded:
+        except (BudgetExceeded, RunCancelled):
             raise
         except HTTPError as exc:
             category = "provider_auth" if exc.code in (401,403) else "provider_rate_limit" if exc.code == 429 else "provider_http"

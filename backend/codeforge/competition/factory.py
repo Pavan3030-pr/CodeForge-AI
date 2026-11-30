@@ -76,14 +76,14 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         hashes=write_task(root,task,spec.model_dump(),patch,tests,baseline)
         write_json(folder/"trace.json",trace)
         progress('validation','running',f'Harbor matrix, attempt {iteration+1}')
-        nop,oracle=validate_matrix(task,folder,budget)
+        nop,oracle=validate_matrix(task,folder,budget,progress)
         write_json(folder/"matrix.json",{"nop":nop,"oracle":oracle})
         if accepted(nop,oracle):
             raw=provider.generate("adversarial mutation",context+"\nReference patch:\n"+patch+
                 "\nReturn JSON {patches:[three distinct complete unified git diffs from baseline]}. "
                 "Each must be a plausible wrong implementation, preserve existing behavior, and modify only existing src/click Python files. No test access.",budget)
             progress("validation","running","Oracle repetitions and adversarial mutations")
-            repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,raw["patches"],folder,budget)
+            repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,raw["patches"],folder,budget,progress)
             return task,{"sha256":hashes,"nop":nop,"oracle":oracle,"oracle_repeats":repeats,"mutations":mutations,
                 "traceability":attach_observations(trace,nop,oracle),"repairs":repairs,
                 "validation_dir":str(folder.relative_to(candidate)), "first_matrix_passed":iteration==0}
@@ -110,16 +110,16 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
     budget=Budget(tokens,seconds,checkpoint=checkpoint)
     budget.seconds()
     progress('repository','running','Cloning pinned Click baseline')
-    root=prepare_clone(root)
+    root=prepare_clone(root,budget)
     if out.exists():
         raise FileExistsError("Use a new output directory for each run")
     out.mkdir(parents=True)
     budget.seconds()
     progress('repository','running','Running native Click pytest baseline')
-    baseline=run_baseline(root,out)
+    baseline=run_baseline(root,out,budget)
     budget.seconds()
     upstream=out/"upstream"
-    upstream_sha=upstream_snapshot(upstream)
+    upstream_sha=upstream_snapshot(upstream,budget)
     baseline_index=index(root)
     upstream_index=index(upstream)
     budget.seconds()

@@ -49,13 +49,17 @@ def verify_clone(path: Path):
         raise ValueError("Source worktree must be clean")
     return path
 
-def prepare_clone(path: Path):
+def prepare_clone(path: Path, budget=None):
+    def clone_step(args):
+        return checked(args,cwd=path,timeout=budget.seconds(180) if budget else 180)
     if not path.exists():
         path.mkdir(parents=True)
-        checked(["git","init"], cwd=path)
-        checked(["git","remote","add","origin",REPOSITORY], cwd=path)
-        checked(["git","fetch","--depth=1","origin",COMMIT], cwd=path)
-        checked(["git","checkout","--detach","FETCH_HEAD"], cwd=path)
+        clone_step(["git","init"])
+        clone_step(["git","remote","add","origin",REPOSITORY])
+        clone_step(["git","fetch","--depth=1","origin",COMMIT])
+        clone_step(["git","checkout","--detach","FETCH_HEAD"])
+    if budget:
+        budget.seconds()
     return verify_clone(path)
 
 def read_marker(text, marker="CODEFORGE_PYTEST "):
@@ -64,19 +68,19 @@ def read_marker(text, marker="CODEFORGE_PYTEST "):
         raise ValueError("Missing or ambiguous pytest evidence")
     return records[0]
 
-def run_baseline(root: Path, out: Path):
+def run_baseline(root: Path, out: Path, budget=None):
     from .packaging import RUNNER
     verify_clone(root)
     out.mkdir(parents=True, exist_ok=True)
     context = out / "baseline-environment"
     context.mkdir(exist_ok=True)
     (context/"Dockerfile").write_text(DOCKERFILE)
-    checked(["docker","build","-t",IMAGE,str(context)], timeout=600, log=out/"baseline-build.log")
+    checked(["docker","build","-t",IMAGE,str(context)], timeout=budget.seconds(600) if budget else 600, log=out/"baseline-build.log")
     script = out/"baseline-runner.py"
     script.write_text(RUNNER)
     result = command(["docker","run","--rm","--network","none","--memory","2g","--cpus","2",
                       "--mount",f"type=bind,source={script.resolve()},target=/runner.py,readonly",
-                      IMAGE,"python","/runner.py","tests"], timeout=300,log=out/"baseline-tests.log")
+                      IMAGE,"python","/runner.py","tests"], timeout=budget.seconds(300) if budget else 300,log=out/"baseline-tests.log")
     record = read_marker(result.stdout)
     (out/"baseline-observed.json").write_text(json.dumps({"commit":COMMIT,"repository":REPOSITORY,**record},indent=2))
     print(f"Click baseline: {len(record['passed'])} passed, {len(record['failed'])} failed, {len(record['skipped'])} skipped/expected failures",flush=True)

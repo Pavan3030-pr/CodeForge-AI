@@ -78,3 +78,26 @@ def test_cancel_recovery_and_terminal_immutability(tmp_path):
     assert reopened.read("a")[0]["status"]=="cancelled"
     reopened.update("a",status="completed")
     assert reopened.read("a")[0]["status"]=="cancelled"
+
+def test_five_package_gate_exact_families(monkeypatch,tmp_path):
+    from codeforge.competition import artifacts
+    records=[{"task":f"click-task-{i:03d}","family":family,
+              "requirements":[f"Distinct {word} feature"]} for i,(family,word) in enumerate(zip(FAMILIES,["alpha","beta","gamma","delta","epsilon"]),1)]
+    manifest={"accepted":records,"matrix_and_mutation_ready":True}
+    monkeypatch.setattr(artifacts,"load_manifest",lambda run:manifest)
+    monkeypatch.setattr(artifacts,"verify_task",lambda run,record:tmp_path)
+    assert artifacts.report(tmp_path)["fivePackageGate"]
+    records[-1]["family"]="Authorization"
+    assert not artifacts.report(tmp_path)["fivePackageGate"]
+    records[-1]["family"]=list(FAMILIES)[-1]
+    records[-1]["requirements"]=records[0]["requirements"]
+    assert not artifacts.report(tmp_path)["fivePackageGate"]
+
+def test_budget_cancellation_checkpoint():
+    from codeforge.budget import Budget,RunCancelled
+    import pytest
+    def stop():
+        raise RunCancelled("test")
+    budget=Budget(1000,60,checkpoint=stop)
+    with pytest.raises(RunCancelled):
+        budget.seconds()
