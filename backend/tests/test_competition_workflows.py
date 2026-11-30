@@ -1,0 +1,276 @@
+"""Orchestration contract tests. External provider/Harbor boundaries are mocked;
+real container behavior is tested separately in harbor_smoke.py."""
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+import subprocess
+import pytest
+from codeforge.competition import factory as f, evaluation as e, service as s
+from codeforge.competition import __main__ as cli
+from codeforge.competition.baseline import COMMIT, REPOSITORY
+from codeforge.budget import Budget, BudgetExceeded, RunCancelled
+from codeforge.provider import ProviderFailure, ChatProvider
+from codeforge.contracts import Spec
+from test_contracts import config
+
+WORDS=["alpha","bravo","charlie","delta","echo"]
+def spec_for(family):
+    w=WORDS[list(f.FAMILIES).index(family)]
+    return Spec(title=f"Add {w} conversion",family=family,difficulty="easy",
+        requirements=[f"Support {w} input conversion",f"Preserve {w} output behavior"])
+
+class Generator:
+    model="test-provider"
+    usage=[]
+    def generate(self,role,prompt,budget):
+        assert role=="task requirements"
+        family=next(k for k in f.FAMILIES if "Family: "+k in prompt)
+        return spec_for(family).model_dump()
+
+@pytest.fixture
+def orchestration(monkeypatch):
+    monkeypatch.setattr(f,"prepare_clone",lambda root,budget:root)
+    monkeypatch.setattr(f,"run_baseline",lambda *args:{"passed":["old"],"skipped":[]})
+    monkeypatch.setattr(f,"upstream_snapshot",lambda *args:"a"*40)
+    monkeypatch.setattr(f,"index",lambda *args:[])
+    monkeypatch.setattr(f,"symbols",lambda *args:["symbol:1-2"])
+    monkeypatch.setattr(f,"review_candidate",lambda *args:{"verdict":"novel","rationale":"fixture"})
+    def build(root,candidate,provider,budget,spec,context,baseline,**kwargs):
+        task=candidate/"task"
+        task.mkdir()
+        (task/"instruction.md").write_text(spec.title)
+        return task,{"sha256":{}}
+    monkeypatch.setattr(f,"build_candidate",build)
+    return build
+
+def read_manifest(out):
+    return json.loads((out/"manifest.json").read_text())
+
+def test_five_family_orchestration(tmp_path,orchestration):
+    out=tmp_path/"out"
+    events=[]
+    assert f.generate(tmp_path,out,Generator(),progress=lambda *x:events.append(x))
+    m=read_manifest(out)
+    assert m["matrix_and_mutation_ready"] and not m["submission_ready"]
+    assert len(m["accepted"])==5 and len(m["attempts"])==5
+    assert {r["family"] for r in m["accepted"]}==set(f.FAMILIES)
+    assert events[-1][0]=="export"
+    assert len(list((out/"tasks").iterdir()))==5
+    with pytest.raises(FileExistsError):
+        f.generate(tmp_path,out,Generator())
+
+def test_rejected_family_does_not_block_others(tmp_path,monkeypatch,orchestration):
+    first=next(iter(f.FAMILIES))
+    def build(root,candidate,provider,budget,spec,context,baseline,**kwargs):
+        if spec.family==first:
+            raise ValueError("fixture rejection")
+        return orchestration(root,candidate,provider,budget,spec,context,baseline,**kwargs)
+    monkeypatch.setattr(f,"build_candidate",build)
+    out=tmp_path/"out"
+    assert not f.generate(tmp_path,out,Generator())
+    m=read_manifest(out)
+    assert len(m["accepted"])==4 and len(m["attempts"])==7
+    assert all(x["status"]=="rejected" for x in m["attempts"][:3])
+
+@pytest.mark.parametrize("exc,reason",[(ProviderFailure("provider_auth"),"provider_auth"),
+    (BudgetExceeded("limit"),"Budget exhausted"),(RunCancelled("stop"),"Cancellation requested")])
+def test_generation_stop_persists_reason(tmp_path,orchestration,exc,reason):
+    class Broken(Generator):
+        def generate(self,*args):
+            raise exc
+    out=tmp_path/"out"
+    if isinstance(exc,RunCancelled):
+        with pytest.raises(RunCancelled):
+            f.generate(tmp_path,out,Broken())
+    else:
+        assert not f.generate(tmp_path,out,Broken())
+    assert read_manifest(out)["attempts"][0]["reason"]==reason
+
+def test_generation_rejects_review_and_wrong_family(tmp_path,monkeypatch,orchestration):
+    class Wrong(Generator):
+        def generate(self,*args):
+            return spec_for(next(iter(f.FAMILIES))).model_dump()
+    monkeypatch.setattr(f,"review_candidate",lambda *args:{"verdict":"existing","rationale":"already exists"})
+    out=tmp_path/"out"
+    assert not f.generate(tmp_path,out,Wrong())
+    reasons=[x["reason"] for x in read_manifest(out)["attempts"]]
+    assert any("existing" in x for x in reasons)
+    assert any("Wrong task family" in x for x in reasons)
+
+def test_generation_resume_skips_recovered_family(tmp_path,monkeypatch,orchestration):
+    from codeforge.competition import recovery
+    prior=spec_for(next(iter(f.FAMILIES))).model_dump()
+    prior.update(task="click-task-003")
+    def restore(previous,out,*args):
+        (out/"tasks"/prior["task"]).mkdir()
+        return [prior],{"reusedTasks":[prior["task"]]}
+    monkeypatch.setattr(recovery,"restore_verified",restore)
+    out=tmp_path/"out"
+    assert f.generate(tmp_path,out,Generator(),resume_from=tmp_path/"previous")
+    m=read_manifest(out)
+    assert len(m["attempts"])==4 and len(m["accepted"])==5
+    assert m["recovery"]["reusedTasks"]==["click-task-003"]
+    assert len({r["task"] for r in m["accepted"]})==5
+
+def trial(reward,passed,failed,regression=None):
+    return {"reward":reward,"feature":{"ids":["test_feature.py::test_a","test_feature.py::test_b"],
+        "passed":passed,"failed":failed},"regression":{"failed":regression or []}}
+
+@pytest.fixture
+def candidate_setup(tmp_path,monkeypatch):
+    spec=spec_for(next(iter(f.FAMILIES)))
+    ids=["test_feature.py::test_a","test_feature.py::test_b"]
+    code="def test_a():\n    assert True\ndef test_b():\n    assert True\n"
+    mapping=[{"requirement":1,"tests":["test_a"]},{"requirement":2,"tests":["test_b"]}]
+    class Provider:
+        def __init__(self):
+            self.calls=[]
+        def generate(self,role,prompt,budget):
+            self.calls.append((role,prompt))
+            if role=="reference developer":
+                return {"patch":"fixture patch"}
+            if role=="independent test writer":
+                return {"code":code,"trace":mapping}
+            return {"patches":["a","b","c"]}
+    provider=Provider()
+    monkeypatch.setattr(f,"validate_patch",lambda *args:None)
+    monkeypatch.setattr(f,"write_task",lambda root,task,*args:(task.mkdir() or {}))
+    monkeypatch.setattr(f,"validate_strength",lambda *args:([],[]))
+    return spec,ids,provider
+
+@pytest.mark.parametrize("mode",["success","repair_tests","reject","single_attempt","repair_exhausted"])
+def test_candidate_matrix_paths(tmp_path,monkeypatch,candidate_setup,mode):
+    spec,ids,provider=candidate_setup
+    nop=trial(0,[],ids)
+    oracle=trial(1,ids,[])
+    bad=trial(.5,ids[:1],ids[1:])
+    if mode=="success":
+        matrices=[(nop,oracle)]
+    elif mode=="repair_tests":
+        matrices=[(bad,oracle),(nop,oracle)]
+    elif mode=="reject":
+        matrices=[(trial(0,[],ids,["old"]),oracle)]
+    else:
+        matrices=[(nop,bad),(nop,bad)]
+    monkeypatch.setattr(f,"validate_matrix",lambda *args:matrices.pop(0))
+    args=(tmp_path,tmp_path,provider,Budget(10000,60),spec,"context",{})
+    if mode in {"success","repair_tests"}:
+        _,result=f.build_candidate(*args)
+        assert result["first_matrix_passed"]==(mode=="success")
+        assert all(row["oracle_passed"] for row in result["traceability"])
+        if mode=="repair_tests":
+            assert result["repairs"][0]["target"]=="tests"
+    else:
+        with pytest.raises(ValueError,match="matrix failed"):
+            f.build_candidate(*args,allow_repair=mode!="single_attempt")
+
+@pytest.mark.parametrize("complete,gate",[(True,True),(True,False),(False,False)])
+def test_service_terminal_result(tmp_path,monkeypatch,complete,gate):
+    def generate(root,out,*args,**kwargs):
+        out.mkdir()
+        (out/"manifest.json").write_text("{}")
+        return complete
+    monkeypatch.setattr(s,"generate",generate)
+    monkeypatch.setattr(s,"evidence",lambda *args:{"view":True})
+    monkeypatch.setattr(s,"report",lambda *args:{"fivePackageGate":gate,"verified":5 if gate else 0})
+    svc=s.CompetitionService(Generator())
+    conf=config(repository=REPOSITORY,ref=COMMIT,count=5,families=list(f.FAMILIES))
+    stages=[]
+    result,view=svc.execute(conf,"id",lambda *x:stages.append(x),lambda:None,tmp_path/"run")
+    assert result==(complete and gate) and view=={"view":True}
+    assert stages[-1][1]==("passed" if gate else "failed")
+
+def test_service_missing_evidence(tmp_path,monkeypatch):
+    monkeypatch.setattr(s,"generate",lambda *args,**kwargs:False)
+    conf=config(repository=REPOSITORY,ref=COMMIT,count=5,families=list(f.FAMILIES))
+    with pytest.raises(RuntimeError,match="No competition evidence"):
+        s.CompetitionService(Generator()).execute(conf,"id",lambda *x:None,lambda:None,tmp_path/"run")
+
+@pytest.mark.parametrize("action",["compare","baseline","generate","benchmark","experiment"])
+@pytest.mark.parametrize("successful",[True,False])
+def test_cli_commands(tmp_path,monkeypatch,action,successful):
+    out=tmp_path/"out"
+    monkeypatch.setattr(sys,"argv",["codeforge",action,"--source",str(tmp_path),"--run",str(tmp_path),"--out",str(out)])
+    monkeypatch.setattr(cli,"prepare_clone",lambda p:p)
+    monkeypatch.setattr(cli,"run_baseline",lambda *args:{"passed":["old"],"skipped":[]})
+    monkeypatch.setattr(cli,"run_live",lambda *args:successful)
+    monkeypatch.setattr(cli,"compare_generation",lambda *args:{"observed":True})
+    monkeypatch.setattr(cli,"models_from_env",lambda:{"a":Generator()})
+    rows=[{"outcome":"pass" if successful else "error"}]
+    monkeypatch.setattr(cli,"benchmark",lambda *args:rows)
+    monkeypatch.setattr(cli,"compare_policies",lambda *args:rows)
+    monkeypatch.setattr(ChatProvider,"from_env",lambda:Generator())
+    assert cli.main()==(0 if successful or action in {"baseline","compare"} else 2)
+    if action=="compare":
+        assert json.loads((out/"comparison.json").read_text())=={"observed":True}
+
+@pytest.mark.parametrize("action",["compare","generate","benchmark","experiment"])
+def test_cli_missing_arguments(tmp_path,monkeypatch,action):
+    args=["codeforge",action,"--out",str(tmp_path/"out")]
+    if action in {"benchmark","experiment"}:
+        args+=["--source",str(tmp_path)]
+    monkeypatch.setattr(sys,"argv",args)
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code==2
+
+@pytest.mark.parametrize("error,category,outcome",[
+    (BudgetExceeded("limit"),"budget_exhausted","error"),
+    (ProviderFailure("provider_auth"),"provider_auth","error"),
+    (ValueError("bad"),"invalid_patch_or_evidence","error"),
+    (subprocess.TimeoutExpired("test",1),"execution_timeout","error"),
+    (RuntimeError("infra"),"infrastructure_error","error")])
+def test_solver_failure_classification(tmp_path,error,category,outcome):
+    task=tmp_path/"task"
+    task.mkdir()
+    (task/"instruction.md").write_text("Implement feature")
+    class Broken:
+        model="fixture"
+        usage=[]
+        def generate(self,*args):
+            raise error
+    rec=e.evaluate_one(tmp_path,task,Broken(),"a",tmp_path/"out",[],10000,60,1,True)
+    assert rec["outcome"]==outcome and rec["category"]==category
+    assert rec["reward"] is None
+    assert json.loads((tmp_path/"out/result.json").read_text())==rec
+
+def test_solver_invalid_patch_is_failure(tmp_path):
+    task=tmp_path/"task"
+    task.mkdir()
+    (task/"instruction.md").write_text("Implement feature")
+    class Invalid:
+        model="fixture"
+        usage=[{"cost_usd":.01}]
+        def generate(self,role,prompt,budget):
+            budget.charge(20)
+            self.usage.append({"cost_usd":.02})
+            return {"patch":None}
+    rec=e.evaluate_one(tmp_path,task,Invalid(),"a",tmp_path/"out",[],10000,60,1)
+    assert rec["category"]=="invalid_solution" and rec["outcome"]=="fail"
+    assert rec["reward"] is None and rec["tokens"]==20 and rec["costUsd"]==.02
+
+def test_policy_experiment_pairing_and_errors(tmp_path,monkeypatch):
+    from codeforge.competition import baseline
+    run=tmp_path/"run"
+    run.mkdir()
+    specs=[dict(spec_for(k).model_dump(),task=f"click-task-{i:03d}") for i,k in enumerate(list(f.FAMILIES)[:3],1)]
+    (run/"manifest.json").write_text(json.dumps({"repository":REPOSITORY,"base_commit":COMMIT,"accepted":specs}))
+    monkeypatch.setattr(e,"verify_clone",lambda x:x)
+    monkeypatch.setattr(e,"index",lambda *args:[])
+    monkeypatch.setattr(baseline,"run_baseline",lambda *args:{})
+    calls=[]
+    failures=[ValueError("bad"),None,BudgetExceeded("limit"),ProviderFailure("provider_auth"),RuntimeError("infra"),None]
+    def build(*args,allow_repair):
+        calls.append(allow_repair)
+        exc=failures.pop(0)
+        if exc: raise exc
+        return None,{"fixture":True}
+    monkeypatch.setattr(f,"build_candidate",build)
+    out=tmp_path/"out"
+    rows=e.compare_policies(tmp_path,run,out,Generator())
+    assert calls==[False,True,True,False,False,True]
+    assert [r["category"] for r in rows]==["candidate_rejected","all_gates_passed","budget_exhausted","provider_auth","infrastructure_error","all_gates_passed"]
+    report=json.loads((out/"policy-comparison.json").read_text())
+    assert report["expected_attempts"]==6
+    assert report["summary"]["bounded_repair"]["accepted"]==2
