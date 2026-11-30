@@ -22,8 +22,21 @@ jobs:
       - run: npm audit --audit-level=high
       - run: npm test
       - run: npm run build
+      - run: npm run test:budget
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Lighthouse performance audit
+        run: |
+          mkdir -p test-results/lighthouse
+          npm run preview -- --host 127.0.0.1 --port 4173 > /tmp/codeforge-preview.log 2>&1 &
+          for i in {1..30}; do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
+          export CHROME_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          for route in landing workspace; do
+            URL=http://127.0.0.1:4173/
+            if [ "$route" = workspace ]; then URL="$URL#/workspace"; fi
+            npx --yes lighthouse@13.6.0 "$URL" --quiet --chrome-flags='--headless --no-sandbox' --only-categories=performance,accessibility,best-practices --output=json --output-path="test-results/lighthouse/$route.json"
+          done
+          node scripts/lighthouse-gate.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

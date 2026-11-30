@@ -1,0 +1,2 @@
+import {readFile} from "node:fs/promises";
+for(const route of ["landing","workspace"]){const report=JSON.parse(await readFile("test-results/lighthouse/"+route+".json","utf8"));const scores=Object.fromEntries(Object.entries(report.categories).map(([key,category])=>[key,Math.round(category.score*100)]));console.log("LIGHTHOUSE",route,JSON.stringify(scores));if(scores.performance<95||scores.accessibility<100||scores["best-practices"]<100)throw new Error("Lighthouse release threshold not met for "+route);}

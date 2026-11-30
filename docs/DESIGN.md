@@ -1,7 +1,5 @@
-# Product redesign
+# Design release — warm limestone
 
-Reference: Braintrust's public evaluation product and UI course (https://www.braintrust.dev/learn/llm-evaluation/v0 and https://www.braintrust.dev/foundations/build-a-simple-eval-in-braintrust-ui). Patterns: project-scoped source records, experiment tables, inspectable results, and direct contextual actions. No proprietary interface, logos, assets or result data copied.
+Design review: the previous sidebar and conventional card-oriented hero were rejected. This release uses a horizontal project navigation, unboxed overview metrics, editorial landing typography, mineral limestone surfaces, and burnt-clay action colour. All workbench controls share the same design system. Responsive navigation uses a menu at narrow viewports rather than hiding routes. Empty states lead to real actions. Evidence provenance and backend limitations remain explicit.
 
-Codeforge uses mineral-blue tinted surfaces, indigo accents, warm sand supporting bands, compact navigation, table-led layouts, and accessible focus states. The landing preview is explicitly a conceptual workflow rather than sample execution data.
-
-Evidence and API contracts are unchanged. The frontend does not independently verify the authenticity of imported execution evidence.
+Visual QA: local HTML design study was rendered and inspected at 1440px and 390px. The React implementation will be tested with desktop/mobile Playwright and captured screenshots. Visual design is subjective; passing automated tests does not constitute a perfect judge score.

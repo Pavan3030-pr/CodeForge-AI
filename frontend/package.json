@@ -1,6 +1,6 @@
 {
   "name": "codeforge-web",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,12 +8,14 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run src",
     "preview": "vite preview",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:budget": "node scripts/bundle-budget.mjs"
   },
   "dependencies": {
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "lucide-react": "0.468.0"
+    "lucide-react": "0.468.0",
+    "@fontsource-variable/manrope": "5.3.0"
   },
   "devDependencies": {
     "@types/react": "19.1.0",
@@ -21,7 +23,8 @@
     "typescript": "5.8.3",
     "vite": "8.4.0",
     "vitest": "5.1.2",
-    "@playwright/test": "1.65.1"
+    "@playwright/test": "1.65.1",
+    "@axe-core/playwright": "4.14.1"
   },
   "engines": {
     "node": ">=22.12.0"
