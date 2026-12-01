@@ -9,6 +9,7 @@ describe("advanced intelligence",()=>{
  it("flags normalized paraphrases without equating unrelated behavior",()=>{
   const pairs=diversitySignals([task,{...task,id:"b",requirements:["Allow parser option 2","Preserve the output"]},{...task,id:"c",requirements:["Reject invalid timezone"]}]);
   expect(pairs).toHaveLength(3);expect(pairs[0]).toMatchObject({left:"a",right:"b",flag:true});expect(pairs.filter(p=>p.flag)).toHaveLength(1);
+  expect(diversitySignals(Array.from({length:51},(_,i)=>({...task,id:String(i)})))).toHaveLength(1225);
  });
  it("returns concrete gate actions and pending state",()=>{
   expect(recommendations([task])).toEqual([]);

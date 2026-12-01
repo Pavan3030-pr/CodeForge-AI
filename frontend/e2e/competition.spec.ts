@@ -62,3 +62,23 @@ test("benchmark import rejects a different generation with identical task IDs",a
  await expect(page.getByRole("heading",{name:"solver-a"})).toHaveCount(0);
  await expect(page.getByText(/Manifest and package hashes match/)).toHaveCount(0);
 });
+
+
+test("quality report shows paired strategy evidence only for matching manifest",async({page})=>{
+ const task=tasks[0]!;const manifestHash="a".repeat(64);
+ const loaded={...evidence,provenance:{...evidence.provenance,manifestSha256:manifestHash,fixtureOnly:false}};
+ const first={taskId:task.id,policy:"single_attempt",outcome:"rejected",tokens:300,durationMs:100};
+ const policy={method:"paired fixed-cap repair policy comparison",base_commit:competition.ref,source_manifest_sha256:manifestHash,fixture_source:false,model:"model-a",tokens_per_candidate:1000,seconds_per_candidate:60,tasks:[task.id],expected_attempts:2,records:[first,{...first,policy:"bounded_repair",outcome:"accepted"}]};
+ await page.goto("/#/validation");
+ await page.getByLabel("Import evidence JSON").setInputFiles({name:"generation.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(loaded))});
+ await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();
+ await page.evaluate(()=>{location.hash="#/reports"});
+ await expect(page.getByRole("heading",{name:"Generation strategy comparison"})).toBeVisible();
+ await page.getByLabel("Import policy report").setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({...policy,source_manifest_sha256:"b".repeat(64)}))});
+ await expect(page.getByRole("alert")).toContainText("manifest");
+ await page.getByLabel("Import policy report").setInputFiles({name:"policy-comparison.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(policy))});
+ await expect(page.getByText("repair improved",{exact:true})).toBeVisible();
+ await expect(page.getByRole("region",{name:"Policy outcomes"})).toBeVisible();
+ await page.getByRole("button",{name:"Clear policy report"}).click();
+ await expect(page.getByText("repair improved",{exact:true})).toHaveCount(0);
+});

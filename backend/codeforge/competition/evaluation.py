@@ -357,6 +357,9 @@ def compare_policies(root, run, out, provider, tokens=100000, seconds=1800):
                 "duration_ms":sum(r["durationMs"] for r in selected)}
         write_json(out/"policy-comparison.json",{"method":"paired fixed-cap repair policy comparison",
             "base_commit":COMMIT,"model":provider.model,"tokens_per_candidate":tokens,"seconds_per_candidate":seconds,
+            "source_manifest_sha256":hashlib.sha256((run/"manifest.json").read_bytes()).hexdigest(),
+            "fixture_source":bool(manifest.get("fixture_only",False) or manifest.get("draft_only",False)),
+            "tasks":[task_id for task_id,_ in specs],
             "selection_bias":"Previously accepted specs; one trial per policy/spec; not a generalizable ranking.",
             "expected_attempts":2*len(specs),"records":rows,"summary":summary})
     save()

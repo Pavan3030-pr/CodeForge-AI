@@ -5,15 +5,18 @@ import {record} from "../pipeline/competition";
 const aliases:Record<string,string>={permit:"allow",permits:"allow",allows:"allow",rejects:"reject",disallow:"reject",disallows:"reject",accepts:"accept",preserves:"preserve",retains:"preserve",retain:"preserve"};
 const filler=new Set(["a","an","the","must","should","shall","to","please"]);
 function canonical(values:string[]){
- return [...new Set(values.map(value=>(value.toLowerCase().match(/[a-z0-9]+/g)??[]).filter(w=>!filler.has(w)).map(w=>aliases[w]??w).sort().join(" ")))].sort().join("\n");
+ return [...new Set(values.map(value=>(value.toLowerCase().match(/[a-z0-9]+/g)??[]).filter(w=>!filler.has(w)).map(w=>Object.hasOwn(aliases,w)?aliases[w]!:w).sort().join(" ")))].sort().join("\n");
 }
 function words(values:string[]){return new Set(values.join(" ").toLowerCase().match(/[a-z][a-z0-9_]+/g)??[]);}
+export const similarityTaskLimit=50;
 export function diversitySignals(tasks:Task[]){
+ tasks=tasks.slice(0,similarityTaskLimit);
+ const prepared=tasks.map(t=>({id:t.id,words:words(t.requirements),canonical:canonical(t.requirements)}));
  const pairs:{left:string;right:string;overlap:number;flag:boolean}[]=[];
- for(let i=0;i<tasks.length;i++)for(const b of tasks.slice(i+1)){
-  const a=tasks[i]!;const x=words(a.requirements),y=words(b.requirements),union=new Set([...x,...y]);
+ for(let i=0;i<prepared.length;i++)for(const b of prepared.slice(i+1)){
+  const a=prepared[i]!;const x=a.words,y=b.words,union=new Set([...x,...y]);
   const overlap=union.size?[...x].filter(w=>y.has(w)).length/union.size:1;
-  pairs.push({left:a.id,right:b.id,overlap,flag:overlap>=.8||canonical(a.requirements)===canonical(b.requirements)});
+  pairs.push({left:a.id,right:b.id,overlap,flag:overlap>=.8||a.canonical===b.canonical});
  }
  return pairs.sort((a,b)=>Number(b.flag)-Number(a.flag)||b.overlap-a.overlap||a.left.localeCompare(b.left)||a.right.localeCompare(b.right));
 }

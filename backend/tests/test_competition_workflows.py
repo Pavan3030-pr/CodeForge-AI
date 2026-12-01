@@ -274,6 +274,9 @@ def test_policy_experiment_pairing_and_errors(tmp_path,monkeypatch):
     report=json.loads((out/"policy-comparison.json").read_text())
     assert report["expected_attempts"]==6
     assert report["summary"]["bounded_repair"]["accepted"]==2
+    import hashlib
+    assert report["source_manifest_sha256"]==hashlib.sha256((run/"manifest.json").read_bytes()).hexdigest()
+    assert report["tasks"]==[r["task"] for r in specs] and report["fixture_source"] is False
 
 def test_cli_module_entry(tmp_path,monkeypatch):
     import runpy
