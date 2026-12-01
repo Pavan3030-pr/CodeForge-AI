@@ -39,6 +39,29 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 .github/scripts/test_live_config.py
+      - name: Report live readiness (presence only; no credentials or provider requests)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CODEFORGE_AI_KEY: ${{ secrets.CODEFORGE_AI_KEY != '' }}
+          CODEFORGE_REVIEW_KEY: ${{ secrets.CODEFORGE_REVIEW_KEY != '' }}
+          CODEFORGE_SOLVER_KEY_A: ${{ secrets.CODEFORGE_SOLVER_KEY_A != '' }}
+          CODEFORGE_SOLVER_KEY_B: ${{ secrets.CODEFORGE_SOLVER_KEY_B != '' }}
+          CODEFORGE_AI_ENDPOINT: ${{ vars.CODEFORGE_AI_ENDPOINT != '' }}
+          CODEFORGE_AI_MODEL: ${{ vars.CODEFORGE_AI_MODEL != '' }}
+          CODEFORGE_REVIEW_ENDPOINT: ${{ vars.CODEFORGE_REVIEW_ENDPOINT != '' }}
+          CODEFORGE_REVIEW_MODEL: ${{ vars.CODEFORGE_REVIEW_MODEL != '' }}
+          CODEFORGE_SOLVER_MODELS: ${{ vars.CODEFORGE_SOLVER_MODELS != '' }}
+        run: |
+          python3 - <<'PY'
+          import os
+          names = ("CODEFORGE_AI_KEY", "CODEFORGE_REVIEW_KEY", "CODEFORGE_SOLVER_KEY_A",
+                   "CODEFORGE_SOLVER_KEY_B", "CODEFORGE_AI_ENDPOINT", "CODEFORGE_AI_MODEL",
+                   "CODEFORGE_REVIEW_ENDPOINT", "CODEFORGE_REVIEW_MODEL", "CODEFORGE_SOLVER_MODELS")
+          missing = [name for name in names if os.environ.get(name, "").lower() != "true"]
+          print("LIVE_SETTINGS_PRESENT=" + str(len(names) - len(missing)) + "/" + str(len(names)))
+          print("LIVE_SETTINGS_MISSING=" + ",".join(missing))
+          print("LIVE_STATUS=" + ("BLOCKED_MISSING_CONFIGURATION" if missing else "PRESENCE_ONLY_NOT_AUTHENTICATED"))
+          PY
   configuration:
     needs: configuration-tests
     name: Live configuration (no provider calls)
