@@ -7,6 +7,7 @@ identity and never described as native Harbor model-agent trials.
 from pathlib import Path
 from collections import defaultdict
 import hashlib
+import fcntl
 import json
 import math
 import os
@@ -206,7 +207,7 @@ def calibrate(records,expected_per_task=None):
                        "distinctModels":len(models),"passRate":pass_rate,"passRateWilson95":wilson_interval(sum(r["outcome"]=="pass" for r in valid),len(valid)),"complete":complete,"fixture":any(r.get("fixture") for r in rows)})
     return result
 
-def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3, fixture=False):
+def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3, fixture=False, resume=False):
     verify_clone(root)
     if not (1<=repetitions<=5 and 1000<=tokens<=500000 and 60<=seconds<=7200):
         raise ValueError("Invalid benchmark budget or repetition count")
@@ -232,30 +233,65 @@ def benchmark(root, run, out, models, tokens=50000, seconds=1200, repetitions=3,
         tasks.append(task)
     if len(set(tasks))!=len(tasks):
         raise ValueError("Duplicate benchmark task")
-    out.mkdir(parents=True,exist_ok=False)
-    segments=index(root)
-    rows=[]
-    binding=hashlib.sha256((run/"manifest.json").read_bytes()).hexdigest()
-    def save():
-        write_json(out/"benchmark.json",{"base_commit":COMMIT,"fixture":fixture,
-            "source_manifest_sha256":binding,"package_hashes":{r["task"]:r["sha256"] for r in accepted},
-            "model_identities":{ident:provider.model for ident,provider in models.items()},
-            "budget_per_attempt":{"tokens":tokens,"seconds":seconds},"repetitions":repetitions,
-            "models":list(models),"tasks":[t.name for t in tasks],
-            "expected_attempts":len(tasks)*len(models)*repetitions,"records":rows,
-            "summary":summarize(rows),"difficulty":calibrate(rows,len(models)*repetitions)})
-    save()
+    if not resume:
+        out.mkdir(parents=True,exist_ok=False)
+    # Lock the output directory itself: the OS releases it even after a process crash.
+    # POSIX local filesystem only. Never run overlapping benchmark processes.
+    fd=os.open(out,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        return _benchmark_schedule(root,run,out,models,tasks,accepted,tokens,seconds,repetitions,fixture,resume)
+    finally:
+        os.close(fd)
+
+def _benchmark_schedule(root,run,out,models,tasks,accepted,tokens,seconds,repetitions,fixture,resume):
+    from .artifacts import read_json, safe_child
+    plan=[]
+    ordered=list(models.items())
     for repetition in range(1,repetitions+1):
         for task_index,task in enumerate(tasks):
-            # Rotate model order over tasks and repetitions to reduce ordering bias.
-            ordered=list(models.items())
             shift=(task_index+repetition-1)%len(ordered)
             for ident,provider in ordered[shift:]+ordered[:shift]:
                 if not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}",ident):
                     raise ValueError("Invalid model id")
-                rows.append(evaluate_one(root,task,provider,ident,
-                    out/task.name/ident/str(repetition),segments,tokens,seconds,repetition,fixture))
-                save()
+                plan.append((task,ident,provider,repetition))
+    header={"base_commit":COMMIT,"fixture":fixture,
+            "source_manifest_sha256":hashlib.sha256((run/"manifest.json").read_bytes()).hexdigest(),
+            "package_hashes":{r["task"]:r["sha256"] for r in accepted},
+            "model_identities":{ident:provider.model for ident,provider in models.items()},
+            "budget_per_attempt":{"tokens":tokens,"seconds":seconds},"repetitions":repetitions,
+            "models":list(models),"tasks":[t.name for t in tasks],"expected_attempts":len(plan)}
+    rows=[]
+    def save():
+        write_json(out/"benchmark.json",{**header,"records":rows,
+            "summary":summarize(rows),"difficulty":calibrate(rows,len(models)*repetitions)})
+    if resume:
+        prior=read_json(safe_child(out,"benchmark.json"))
+        if any(prior.get(k)!=v for k,v in header.items()):
+            raise ValueError("Benchmark checkpoint configuration or source mismatch")
+        rows=prior["records"]
+        if not isinstance(rows,list) or len(rows)>len(plan):
+            raise ValueError("Invalid benchmark checkpoint inventory")
+        if prior.get("summary")!=summarize(rows) or prior.get("difficulty")!=calibrate(rows,len(models)*repetitions):
+            raise ValueError("Benchmark checkpoint summary mismatch")
+        for row,(task,ident,provider,repetition) in zip(rows,plan):
+            folder=safe_child(out,f"{task.name}/{ident}/{repetition}")
+            if ((row["taskId"],row["model"],row["providerModel"],row["repetition"],row["fixture"],row["budget"])
+                !=(task.name,ident,provider.model,repetition,fixture,header["budget_per_attempt"])
+                or read_json(safe_child(folder,"result.json"))!=row):
+                raise ValueError("Benchmark checkpoint attempt mismatch")
+        # Never automatically replay a possibly charged call. An attempt folder
+        # not committed to the summary requires operator investigation.
+        for task,ident,provider,repetition in plan[len(rows):]:
+            if safe_child(out,f"{task.name}/{ident}/{repetition}").exists():
+                raise ValueError("Uncommitted benchmark attempt; inspect retained files before starting a new run")
+    else:
+        save()
+    segments=index(root)
+    for task,ident,provider,repetition in plan[len(rows):]:
+        rows.append(evaluate_one(root,task,provider,ident,
+            out/task.name/ident/str(repetition),segments,tokens,seconds,repetition,fixture))
+        save()
     return rows
 
 def compare_generation(run):

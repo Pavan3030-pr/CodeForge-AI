@@ -13,7 +13,10 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--tokens",type=int,default=500000)
     parser.add_argument("--seconds",type=int,default=7200)
+    parser.add_argument("--resume",action="store_true",help="Continue a benchmark from committed attempt checkpoints")
     args=parser.parse_args()
+    if args.resume and args.action!="benchmark":
+        parser.error("--resume is only supported for benchmark")
     if args.action=="compare":
         if not args.run:
             parser.error("--run required")
@@ -38,7 +41,7 @@ def main():
     if args.action=="benchmark":
         if not args.run:
             parser.error("--run required")
-        rows=benchmark(args.source,args.run,args.out,models_from_env(),args.tokens,args.seconds,args.repetitions)
+        rows=benchmark(args.source,args.run,args.out,models_from_env(),args.tokens,args.seconds,args.repetitions,False,args.resume)
         return 0 if all(r["outcome"]!="error" for r in rows) else 2
     if args.action=="baseline":
         result=run_baseline(prepare_clone(args.source),args.out)

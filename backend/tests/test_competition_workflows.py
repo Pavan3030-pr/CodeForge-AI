@@ -657,3 +657,94 @@ def test_recoverable_provider_failure_retries_same_family(tmp_path,orchestration
     assert len(manifest["accepted"])==5
     assert manifest["attempts"][0]["reason"]=="provider_invalid_response"
     assert manifest["attempts"][1]["family"]==manifest["attempts"][0]["family"]
+
+
+@pytest.fixture
+def resumable_benchmark(tmp_path,monkeypatch):
+    run,task,data=benchmark_input(tmp_path)
+    monkeypatch.setattr(e,"verify_clone",lambda p:p)
+    monkeypatch.setattr(e,"index",lambda p:[])
+    calls=[]
+    providers={"a":SimpleNamespace(model="model-a"),"b":SimpleNamespace(model="model-b")}
+    out=tmp_path/"resume"
+    def evaluate(root,task,provider,ident,folder,segments,tokens,seconds,repetition,fixture):
+        calls.append((ident,repetition))
+        if len(calls)==2:
+            raise RunCancelled("stop at clean attempt boundary")
+        folder.mkdir(parents=True)
+        row={"taskId":task.name,"model":ident,"providerModel":provider.model,
+             "outcome":"pass","reward":1,"costUsd":None,"tokens":5,"durationMs":10,
+             "fixture":fixture,"repetition":repetition,"budget":{"tokens":tokens,"seconds":seconds}}
+        e.write_json(folder/"result.json",row)
+        return row
+    monkeypatch.setattr(e,"evaluate_one",evaluate)
+    def invoke(resume=False):
+        return e.benchmark(tmp_path,run,out,providers,repetitions=2,fixture=True,resume=resume)
+    with pytest.raises(RunCancelled):
+        invoke()
+    return out,calls,invoke
+
+def test_benchmark_resume_committed_attempts_only(resumable_benchmark):
+    out,calls,invoke=resumable_benchmark
+    first=json.loads((out/"benchmark.json").read_text())["records"][0]
+    rows=invoke(True)
+    assert len(rows)==4 and rows[0]==first
+    assert calls.count(("a",1))==1
+    before=list(calls)
+    assert invoke(True)==rows and calls==before
+
+@pytest.mark.parametrize("mode,reason",[
+    ("config","configuration or source mismatch"),("inventory","checkpoint inventory"),
+    ("too_many","checkpoint inventory"),("summary","summary mismatch"),
+    ("difficulty","summary mismatch"),("identity","attempt mismatch"),
+    ("record","attempt mismatch"),("uncommitted","Uncommitted benchmark attempt")])
+def test_resume_rejects_inconsistent_checkpoint(resumable_benchmark,mode,reason):
+    out,calls,invoke=resumable_benchmark
+    path=out/"benchmark.json"
+    prior=json.loads(path.read_text())
+    if mode=="config": prior["source_manifest_sha256"]="bad"
+    elif mode=="inventory": prior["records"]={}
+    elif mode=="too_many": prior["records"]*=5
+    elif mode=="summary": prior["summary"]=[]
+    elif mode=="difficulty": prior["difficulty"]=[]
+    elif mode=="identity":
+        prior["records"][0]["providerModel"]="changed"
+        prior["summary"]=e.summarize(prior["records"])
+        prior["difficulty"]=e.calibrate(prior["records"],4)
+    elif mode=="record":
+        e.write_json(out/"click-task-001/a/1/result.json",{})
+    elif mode=="uncommitted":
+        (out/"click-task-001/b/1").mkdir(parents=True)
+    e.write_json(path,prior)
+    before=list(calls)
+    with pytest.raises(ValueError,match=reason):
+        invoke(True)
+    assert calls==before
+
+def test_resume_rejects_concurrent_execution(resumable_benchmark):
+    import fcntl, os
+    out,calls,invoke=resumable_benchmark
+    fd=os.open(out,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        with pytest.raises(BlockingIOError):
+            invoke(True)
+    finally:
+        os.close(fd)
+    assert len(calls)==2
+
+def test_cli_resume_only_for_benchmark(tmp_path,monkeypatch):
+    args=["codeforge","generate","--source",str(tmp_path),"--out",str(tmp_path/"out"),"--resume"]
+    monkeypatch.setattr(sys,"argv",args)
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code==2
+
+def test_cli_passes_resume_flag(tmp_path,monkeypatch):
+    monkeypatch.setattr(sys,"argv",["codeforge","benchmark","--source",str(tmp_path),"--run",str(tmp_path),"--out",str(tmp_path/"out"),"--resume"])
+    monkeypatch.setattr(cli,"models_from_env",lambda:{"a":Generator()})
+    def invoke(*args):
+        assert args[-2:]==(False,True)
+        return [{"outcome":"pass"}]
+    monkeypatch.setattr(cli,"benchmark",invoke)
+    assert cli.main()==0

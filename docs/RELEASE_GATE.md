@@ -38,3 +38,5 @@ PY
 ```
 
 Review the archive and actual evidence before submission. The generation, review and solver caps are separate; 30 solver attempts are planned. Providers can charge for usage and may exceed requested caps. No live result can be inferred from the credential-free engineering gate.
+
+To continue a benchmark interrupted at a clean checkpoint, repeat its exact command with --resume and the original output directory. A partially written attempt is not automatically repeated, to avoid potentially duplicate provider charges. See COMPETITION.md for recovery limits.
