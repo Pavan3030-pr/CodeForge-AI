@@ -1,0 +1,66 @@
+name: Milestone 1-6 engineering release gate
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/milestone-gate.yml']
+permissions:
+  contents: read
+concurrency:
+  group: milestone-gate-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  backend:
+    uses: ./.github/workflows/backend-ci.yml
+  factory:
+    uses: ./.github/workflows/competition-ci.yml
+  frontend:
+    uses: ./.github/workflows/frontend-ci.yml
+  engineering:
+    uses: ./.github/workflows/engineering-ci.yml
+  integration:
+    uses: ./.github/workflows/five-package-ci.yml
+  drafts:
+    uses: ./.github/workflows/candidate-drafts.yml
+  supply:
+    uses: ./.github/workflows/supply-chain-ci.yml
+  configuration-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/test_live_config.py
+  verdict:
+    if: always()
+    needs: [backend, factory, frontend, engineering, integration, drafts, supply, configuration-tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify all engineering jobs on this exact commit
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          REVISION: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          needs = json.loads(os.environ["RESULTS"])
+          expected = {"backend", "factory", "frontend", "engineering", "integration", "drafts", "supply", "configuration-tests"}
+          observed = {name: data["result"] for name, data in needs.items()}
+          passed = set(observed) == expected and all(value == "success" for value in observed.values())
+          report = {"revision": os.environ["REVISION"], "engineering_checks": observed,
+                    "engineering_gate_passed": passed, "live_provider_evidence_verified": False,
+                    "submission_ready": False, "scope": "credential-free engineering and draft validation only"}
+          Path("milestone-engineering-report.json").write_text(json.dumps(report, indent=2) + "\\n")
+          print(json.dumps(report, indent=2))
+          if not passed:
+              raise SystemExit("Engineering release gate failed")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: milestone-engineering-report
+          path: milestone-engineering-report.json
+          if-no-files-found: error
+          retention-days: 30

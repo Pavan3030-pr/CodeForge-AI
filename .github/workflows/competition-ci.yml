@@ -1,5 +1,6 @@
 name: Competition Harbor CI
 on:
+  workflow_call:
   push:
     paths: ['backend/codeforge/competition/**','backend/scripts/harbor_smoke.py','backend/tests/test_competition.py','backend/tests/test_competition_api.py','backend/tests/test_competition_process.py','backend/tests/test_competition_workflows.py','backend/tests/test_competition_artifacts.py','backend/tests/test_competition_boundaries.py','backend/tests/test_competition_infrastructure.py','backend/tests/test_shared_contracts.py','backend/codeforge/provider.py','backend/pyproject.toml','backend/requirements-harbor.lock','backend/codeforge/api.py','backend/codeforge/store.py','backend/codeforge/budget.py','.github/workflows/competition-ci.yml']
   pull_request:

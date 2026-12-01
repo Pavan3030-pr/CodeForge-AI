@@ -1,5 +1,6 @@
 name: Supply chain and SBOM
 on:
+  workflow_call:
   push:
     paths: ['backend/requirements-*.lock','backend/pyproject.toml','frontend/package*.json','.github/workflows/supply-chain-ci.yml']
   workflow_dispatch:

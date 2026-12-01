@@ -1,5 +1,6 @@
 name: Engineering reliability and platform checks
 on:
+  workflow_call:
   push:
     paths: ['backend/**','frontend/**','.github/workflows/engineering-ci.yml']
   workflow_dispatch:

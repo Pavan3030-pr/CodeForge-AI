@@ -1,7 +1,8 @@
 name: Milestone 6 candidate draft validation
 on:
+  workflow_call:
   push:
-    paths: ['backend/candidate-drafts/**','backend/scripts/validate_candidate_draft.py','backend/scripts/assemble_candidate_drafts.py','backend/scripts/validate_draft_ci.sh','.github/workflows/candidate-drafts.yml']
+    paths: ['backend/codeforge/**','backend/requirements-harbor.lock','backend/requirements-test.lock','backend/pyproject.toml','backend/candidate-drafts/**','backend/scripts/validate_candidate_draft.py','backend/scripts/assemble_candidate_drafts.py','backend/scripts/validate_draft_ci.sh','.github/workflows/candidate-drafts.yml']
   workflow_dispatch:
 permissions:
   contents: read

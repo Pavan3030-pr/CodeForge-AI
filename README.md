@@ -31,6 +31,7 @@ Open the URL printed by Vite. Use Task factory to check the backend connection a
 - [Competition pipeline, live evidence and security limitations](docs/COMPETITION.md)
 - [Frontend API and workbench](docs/FRONTEND_API.md)
 - [Backend development adapter](docs/BACKEND.md)
+- [Consolidated engineering release gate and deployment-stage live evidence](docs/RELEASE_GATE.md)
 - [GitHub Actions](https://github.com/Pavan3030-pr/CodeForge-AI/actions)
 
 Backend CI enforces 100% line and branch coverage. Frontend CI checks production builds, desktop/mobile flows, accessibility and performance. The real Harbor integration validates five deterministic fixture packages and browser downloads. Engineering CI checks local concurrency, abrupt process recovery and host portability. Supply-chain CI checks pinned dependencies and emits CycloneDX SBOMs.

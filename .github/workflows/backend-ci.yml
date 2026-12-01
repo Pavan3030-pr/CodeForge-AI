@@ -1,5 +1,6 @@
 name: Backend CI
 on:
+  workflow_call:
   push:
     paths: ['backend/**', '.github/workflows/backend-ci.yml']
   pull_request:

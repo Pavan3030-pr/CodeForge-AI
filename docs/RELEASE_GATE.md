@@ -1,0 +1,40 @@
+# Milestone 1–6 engineering release gate
+
+The consolidated GitHub Actions workflow runs the existing backend, source-grounded factory, frontend, reliability, five-package integration, candidate-draft and dependency audit workflows plus configuration regression tests, on one revision. The final job fails if any dependency fails, skips or is cancelled. Its JSON artifact identifies the commit and actual job conclusions; it does not claim a competition score or submission approval.
+
+Run **Milestone 1-6 engineering release gate** manually before a release, or on changes to its orchestration file. Ordinary component CI remains active. The gate never dispatches the paid live workflow or passes provider credentials to reusable jobs. Candidate preflight within the reusable job is presence-only and does not determine its engineering verdict.
+
+## Deployment-stage provider execution
+
+CodeForge's current backend is intentionally local/single-user, requires Docker access and only trusts loopback hosts. Do not expose it directly on the public internet or mount a Docker socket into an untrusted web service. A public multi-user service would need a separate authenticated gateway, isolation and resource controls; this release does not claim those capabilities.
+
+You may run the genuine live evidence sequence on the trusted backend execution host instead of storing keys in GitHub Actions. Install the locked Harbor dependencies and configure authorized OpenAI-compatible endpoints and model IDs in the server's secret manager. Do not send them to the frontend. Choose a generator and distinct reviewer, and two distinct solver identities; the solver JSON contains id, endpoint, model and key_env (not key values). The commands below assume a fresh working directory and explicit operator authorization for model requests.
+
+From backend, after exporting CODEFORGE_AI_ENDPOINT, CODEFORGE_AI_MODEL and CODEFORGE_AI_KEY for the generator:
+```sh
+python -m codeforge.competition generate --source live-work/click --out live-work/generation --tokens 500000 --seconds 7200
+```
+
+Switch those three environment variables to the independently authorized reviewer configuration. Run:
+```sh
+python -m codeforge.competition audit --source live-work/click --run live-work/generation --out live-work/review --tokens 100000 --seconds 1800
+```
+
+Configure CODEFORGE_SOLVER_MODELS and the two solver key environment variables on the backend host. Run:
+```sh
+python -m codeforge.competition benchmark --source live-work/click --run live-work/generation --out live-work/benchmark --tokens 30000 --seconds 300 --repetitions 3
+```
+
+Only after all three commands succeed, verify and export:
+```sh
+python - <<'PY'
+from pathlib import Path
+from codeforge.competition.live_release import export_live_evidence
+import json
+root = Path("live-work")
+result = export_live_evidence(root/"generation", root/"review", root/"benchmark", root/"verified-five-tasks.zip")
+(root/"verification-report.json").write_text(json.dumps(result, indent=2))
+PY
+```
+
+Review the archive and actual evidence before submission. The generation, review and solver caps are separate; 30 solver attempts are planned. Providers can charge for usage and may exceed requested caps. No live result can be inferred from the credential-free engineering gate.

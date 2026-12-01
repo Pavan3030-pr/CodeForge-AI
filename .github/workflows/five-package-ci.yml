@@ -1,5 +1,6 @@
 name: Five-package Harbor integration
 on:
+  workflow_call:
   push:
     paths: ['backend/codeforge/competition/**','backend/requirements-harbor.lock','backend/requirements-test.lock','backend/scripts/five_fixture.py','backend/scripts/assemble_five_fixture.py','backend/scripts/seed_browser_fixture.py','backend/scripts/runtime_security.py','frontend/**','.github/workflows/five-package-ci.yml']
   workflow_dispatch:
