@@ -52,7 +52,7 @@ jobs:
           report = {"revision": os.environ["REVISION"], "engineering_checks": observed,
                     "engineering_gate_passed": passed, "live_provider_evidence_verified": False,
                     "submission_ready": False, "scope": "credential-free engineering and draft validation only"}
-          Path("milestone-engineering-report.json").write_text(json.dumps(report, indent=2) + "\\n")
+          Path("milestone-engineering-report.json").write_text(json.dumps(report, indent=2))
           print(json.dumps(report, indent=2))
           if not passed:
               raise SystemExit("Engineering release gate failed")
