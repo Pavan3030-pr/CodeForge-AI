@@ -215,12 +215,15 @@ def passport(run,task_id):
 
 def evidence(run,run_id):
     m=load_manifest(run)
+    manifest_hash=hashlib.sha256(safe_child(run,"manifest.json").read_bytes()).hexdigest()
+    verified_hashes={}
     tasks=[]
     for rec in m["accepted"]:
         task_id=rec["task"]
         task=safe_child(run,"tasks/"+task_id)
         try:
             verify_task(run,rec)
+            verified_hashes[task_id]=rec["sha256"]
             verified=True
         except (OSError,ValueError,KeyError,TypeError,AttributeError):
             verified=False
@@ -239,7 +242,8 @@ def evidence(run,run_id):
     return {"schemaVersion":1,"runId":run_id,"repository":REPOSITORY,"commit":COMMIT,"tasks":tasks,
             "benchmarks":[],"provenance":{"adapter":"click-harbor-0.25.0","model":m.get("model"),
             "accepted":len(tasks),"attempts":len(m.get("attempts",[])),"tokensReported":m.get("tokens_reported",0),
-            "fixtureOnly":m.get("fixture_only",False),"submissionReady":False}}
+            "fixtureOnly":m.get("fixture_only",False),"submissionReady":False,
+            "manifestSha256":manifest_hash,"packageHashes":verified_hashes}}
 
 def archive(run,task_id=None):
     m=load_manifest(run)

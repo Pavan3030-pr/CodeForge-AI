@@ -173,7 +173,11 @@ def test_verified_package_contract_roundtrip(tmp_path,verified_package):
     record,package,candidate=verified_package
     assert a.verify_task(tmp_path,record)==package
     assert a.passport(tmp_path,record["task"])["packageVerified"]
-    assert a.evidence(tmp_path,"run")["tasks"][0]["status"]=="accepted"
+    view=a.evidence(tmp_path,"run")
+    assert view["tasks"][0]["status"]=="accepted"
+    import hashlib
+    assert view["provenance"]["manifestSha256"]==hashlib.sha256((tmp_path/"manifest.json").read_bytes()).hexdigest()
+    assert view["provenance"]["packageHashes"]=={record["task"]:record["sha256"]}
     assert a.report(tmp_path)["verified"]==1
     assert a.archive(tmp_path,record["task"])
     assert not a.report(tmp_path)["fivePackageGate"]
@@ -224,7 +228,9 @@ def test_task_verification_rejects_inconsistent_evidence(tmp_path,verified_packa
 def test_evidence_view_rejects_modified_package(tmp_path,verified_package):
     record,package,_=verified_package
     (package/"instruction.md").write_text("bad")
-    view=a.evidence(tmp_path,"run")["tasks"][0]
+    evidence=a.evidence(tmp_path,"run")
+    assert evidence["provenance"]["packageHashes"]=={}
+    view=evidence["tasks"][0]
     assert view["status"]=="rejected" and view["referencePatch"]==""
     assert all(x["outcome"]=="error" for x in view["checks"])
 

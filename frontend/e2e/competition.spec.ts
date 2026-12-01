@@ -42,3 +42,19 @@ test("server verified package and passport, download and rejection",async({page}
  await page.route("**/api/v1/runs/"+runId+"/packages",r=>r.fulfill({status:409,json:{detail:"Artifact integrity failed"}}));await page.getByRole("button",{name:"Download five-task Harbor ZIP"}).click();await expect(page.getByRole("alert").filter({hasText:"HTTP 409"})).toBeVisible();
  await page.evaluate(()=>{location.hash="#/inspector"});await page.getByRole("button",{name:"Verify passport"}).click();await expect(page.getByText("Package verified by backend · Harbor 0.25.0")).toBeVisible();
 });
+
+test("benchmark import rejects a different generation with identical task IDs",async({page})=>{
+ const packageHashes={"click-task-001":{"instruction.md":"b".repeat(64)}};
+ const manifestHash="a".repeat(64);
+ const boundEvidence={...evidence,provenance:{...evidence.provenance,fixtureOnly:false,manifestSha256:manifestHash,packageHashes}};
+ const benchmark={base_commit:competition.ref,fixture:false,source_manifest_sha256:manifestHash,tasks:["click-task-001"],models:["solver-a"],model_identities:{"solver-a":"provider-a"},package_hashes:packageHashes,budget_per_attempt:{tokens:1000,seconds:60},repetitions:1,expected_attempts:1,records:[{taskId:"click-task-001",model:"solver-a",providerModel:"provider-a",repetition:1,outcome:"pass",category:"all_requirements_passed",reward:1,tokens:800,durationMs:100,costUsd:null,fixture:false,budget:{tokens:1000,seconds:60}}]};
+ await page.goto("/#/validation");
+ await page.getByLabel("Import evidence JSON").setInputFiles({name:"bound.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(boundEvidence))});
+ await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();
+ await page.evaluate(()=>{location.hash="#/benchmarks"});
+ await page.getByLabel("Import benchmark JSON").setInputFiles({name:"wrong.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({...benchmark,source_manifest_sha256:"c".repeat(64)}))});
+ await expect(page.getByRole("alert")).toContainText("manifest");
+ await page.getByLabel("Import benchmark JSON").setInputFiles({name:"matching.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(benchmark))});
+ await expect(page.getByText(/Manifest and package hashes match/)).toBeVisible();
+ await expect(page.getByRole("heading",{name:"solver-a"})).toBeVisible();
+});
