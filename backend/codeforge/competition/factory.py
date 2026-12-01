@@ -2,11 +2,12 @@
 import hashlib
 import json
 import shutil
+import time
 from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, prepare_clone, run_baseline
 from .packaging import write_task, validate_patch
 from .harbor import accepted
-from .quality import near_duplicate
+from .quality import similarity_profile
 from .intelligence import index, symbols, retrieve, render, upstream_snapshot, review_candidate
 from .traceability import validate_trace, failed_requirements, attach_observations
 from .validation import validate_matrix, validate_strength
@@ -148,6 +149,16 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
             candidate=out/"candidates"/(str(list(FAMILIES).index(family)+1)+"-"+str(attempt))
             candidate.mkdir(parents=True)
             entry={"family":family,"attempt":attempt,"status":"rejected","phase":"requirements","candidate":str(candidate.relative_to(out))}
+            started=time.monotonic()
+            token_start=budget.used_tokens
+            def record_attempt(category):
+                entry.update(category=category,tokens_reported=budget.used_tokens-token_start,
+                             duration_ms=round((time.monotonic()-started)*1000))
+                attempts.append(entry)
+                save_manifest()
+            def candidate_progress(stage,outcome,detail):
+                entry["phase"]=stage
+                progress(stage,outcome,detail)
             try:
                 budget.seconds()
                 progress("requirements","running",f"{family}: candidate {attempt}/3")
@@ -164,7 +175,8 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 entry["title"]=spec.title
                 write_json(candidate/"spec.json",spec.model_dump())
                 sig=hashlib.sha256(" ".join(sorted(" ".join(x.lower().split()) for x in spec.requirements)).encode()).hexdigest()
-                if sig in seen or any(near_duplicate(spec.requirements,r["requirements"]) for r in records):
+                entry["similarity"]=[{"task":r["task"],**similarity_profile(spec.requirements,r["requirements"])} for r in records]
+                if sig in seen or any(p["duplicate"] for p in entry["similarity"]):
                     raise ValueError("Duplicate or highly overlapping requirements")
                 entry["phase"]="novelty"
                 review=review_candidate(provider,budget,spec,upstream_index,upstream_sha,prior)
@@ -176,7 +188,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 write_json(candidate/"source-context.json",[{"path":s.path,"start":s.start,"end":s.end} for s in excerpts])
                 progress("requirements","passed","Candidate reviewed against upstream excerpts")
                 entry["phase"]="validation"
-                task,evidence=build_candidate(root,candidate,provider,budget,spec,context,baseline,progress=progress)
+                task,evidence=build_candidate(root,candidate,provider,budget,spec,context,baseline,progress=candidate_progress)
                 budget.seconds()
                 next_id=next(i for i in range(1,6) if not (task_root/f"click-task-{i:03d}").exists())
                 target=task_root/f"click-task-{next_id:03d}"
@@ -186,30 +198,25 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 seen.add(sig)
                 entry["phase"]="accepted"
                 entry["status"]="accepted"
-                attempts.append(entry)
-                save_manifest()
+                record_attempt("accepted")
                 progress("validation","passed",f"{len(records)}/5 tasks accepted")
                 break
             except ProviderFailure as exc:
                 entry["reason"]=exc.category
-                attempts.append(entry)
-                save_manifest()
+                record_attempt(exc.category)
                 if exc.category in {"provider_auth","provider_rate_limit","provider_transport"}:
                     return False
             except RunCancelled:
                 entry["reason"]="Cancellation requested"
-                attempts.append(entry)
-                save_manifest()
+                record_attempt("cancelled")
                 raise
             except BudgetExceeded:
                 entry["reason"]="Budget exhausted"
-                attempts.append(entry)
-                save_manifest()
+                record_attempt("budget_exhausted")
                 return False
             except Exception as exc:
                 entry["reason"]=type(exc).__name__+": "+str(exc)[:300]
-                attempts.append(entry)
-                save_manifest()
+                record_attempt("candidate_rejected")
         else:
             progress("validation","running",f"{family}: all attempts rejected; continuing other families")
     progress("export","running","Preparing persistent evidence")

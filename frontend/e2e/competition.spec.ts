@@ -82,3 +82,22 @@ test("quality report shows paired strategy evidence only for matching manifest",
  await page.getByRole("button",{name:"Clear policy report"}).click();
  await expect(page.getByText("repair improved",{exact:true})).toHaveCount(0);
 });
+
+
+test("intelligence similarity filter separates changed constraints from duplicates",async({page})=>{
+ const base={...tasks[0]!,requirements:["Preserve terminal output and allow a maximum of 20 characters"]};
+ const records=[base,{...tasks[1]!,requirements:["Preserve terminal output and allow a maximum of 30 characters"]},{...tasks[2]!,requirements:base.requirements}];
+ await page.goto("/#/validation");
+ await page.getByLabel("Import evidence JSON").setInputFiles({name:"similarity.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({...evidence,tasks:records}))});
+ await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();
+ await page.evaluate(()=>{location.hash="#/diversity"});
+ await page.getByLabel("Filter similarity signals").selectOption("constraints");
+ const table=page.getByRole("region",{name:"Requirement similarity pairs"});
+ await expect(table.getByRole("row")).toHaveCount(3);
+ await expect(table.getByText("Different constraint · review").first()).toBeVisible();
+ await page.getByLabel("Filter similarity signals").selectOption("duplicates");
+ await expect(table.getByRole("row")).toHaveCount(2);
+ await expect(table.getByText("Review possible duplicate")).toBeVisible();
+ const axe=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze();
+ expect(axe.violations).toEqual([]);
+});

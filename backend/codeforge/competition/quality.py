@@ -38,5 +38,28 @@ def normalized_requirements(values):
     return frozenset(tuple(sorted(_ALIASES.get(word,word) for word in re.findall(
         r"[a-z0-9]+",text.casefold()) if word not in _FILLER)) for text in values)
 
+def constraint_signature(values):
+    """Preserve numeric literals and meaningful qualifiers that bag-of-words loses."""
+    text=" ".join(values).casefold()
+    return sorted(re.findall(r"\d+(?:\.\d+)?|\b(?:not|never|without|except|unless|only|before|after|minimum|maximum)\b",text))
+
+def similarity_profile(left,right):
+    overlap=requirement_overlap(left,right)
+    a,b=normalized_requirements(left),normalized_requirements(right)
+    equivalent=a==b
+    high_overlap=overlap>=.8
+    if (equivalent or high_overlap) and constraint_signature(left)!=constraint_signature(right):
+        kind="constraint_difference"
+    elif equivalent:
+        kind="normalized_match"
+    elif high_overlap:
+        kind="high_overlap"
+    elif a & b:
+        kind="shared_requirement"
+    else:
+        kind="distinct"
+    return {"overlap":overlap,"shared_requirements":len(a & b),"kind":kind,
+            "duplicate":kind in {"normalized_match","high_overlap"}}
+
 def near_duplicate(left,right):
-    return requirement_overlap(left,right)>=.8 or normalized_requirements(left)==normalized_requirements(right)
+    return similarity_profile(left,right)["duplicate"]

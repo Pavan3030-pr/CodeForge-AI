@@ -106,7 +106,7 @@ def test_summary_distinguishes_errors_and_incomplete_cost():
     assert result["errors"]==1 and result["cost_usd"] is None
 
 def test_calibration_requires_complete_sample():
-    rows=[solver_row(m,"pass",1) for m in ("a","b") for _ in range(3)]
+    rows=[{**solver_row(m,"pass",1),"repetition":i} for m in ("a","b") for i in range(1,4)]
     assert calibrate(rows)[0]["observedDifficulty"]=="easy"
     assert calibrate(rows[:3])[0]["observedDifficulty"]=="unrated"
     assert calibrate(rows+[solver_row("b","error",None)])[0]["observedDifficulty"]=="unrated"
@@ -296,3 +296,31 @@ def test_normalized_paraphrase_screen_preserves_numbers_and_negation():
     assert near_duplicate(["Same exact behavior"],["Same exact behavior"])
     assert not near_duplicate(["Allow port 2"],["Reject port 3"])
     assert not near_duplicate(["Allow port 2"],["Do not allow port 2"])
+
+
+@pytest.mark.parametrize("left,right,kind,duplicate",[
+    (["Permit option 2 and preserve output"],["Allow option 2 and preserve output"],"normalized_match",True),
+    (["Support conversion and preserve original terminal output format exactly"],
+     ["Support conversion and preserve original terminal output format"],"high_overlap",True),
+    (["Preserve terminal output and allow a maximum of 20 characters"],
+     ["Preserve terminal output and allow a maximum of 30 characters"],"constraint_difference",False),
+    (["Allow the parser to process input and preserve the output exactly"],
+     ["Do not allow the parser to process input and preserve the output exactly"],"constraint_difference",False),
+    (["Preserve output","Convert alpha"],["Preserve output","Reject invalid date"],"shared_requirement",False),
+    (["Convert alpha"],["Validate timezone"],"distinct",False)])
+def test_similarity_profiles(left,right,kind,duplicate):
+    from codeforge.competition.quality import similarity_profile, near_duplicate
+    profile=similarity_profile(left,right)
+    assert profile["kind"]==kind
+    assert profile["duplicate"] is duplicate and near_duplicate(left,right) is duplicate
+
+def test_calibration_requires_balanced_explicit_model_matrix():
+    rows=[{**solver_row(m,"pass",1),"providerModel":m,"repetition":i} for m in ("a","b") for i in range(1,4)]
+    assert calibrate(rows,6)[0]["observedDifficulty"]=="easy"
+    uneven=[{**solver_row(m,"pass",1),"providerModel":m,"repetition":i} for m,n in (("a",4),("b",2)) for i in range(1,n+1)]
+    missing=[{k:v for k,v in r.items() if k!="repetition"} for r in rows]
+    gap=[dict(r,repetition=4) if j==0 else r for j,r in enumerate(rows)]
+    alias=[dict(r,providerModel=" A ") if r["model"]=="b" else r for r in rows]
+    drift=[dict(r,providerModel="b") if j==0 else r for j,r in enumerate(rows)]
+    for bad in (uneven,missing,gap,alias,drift):
+        assert calibrate(bad,6)[0]["observedDifficulty"]=="unrated"

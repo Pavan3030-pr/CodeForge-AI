@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {diversitySignals,recommendations,attemptDiagnostics,calibrateReport,wilson95} from "./intelligence";
+import {diversitySignals,recommendations,attemptDiagnostics,rejectionDetails,calibrateReport,wilson95} from "./intelligence";
 import type {Task} from "./model";
 import type {BenchmarkReport,BenchmarkAttempt} from "./benchmark";
 const task:Task={id:"a",title:"Option",family:"Business rules",difficulty:"hard",requirements:["The parser must permit option 2","Retain output"],referencePatch:"+ref",testPatch:"+test",checks:["baseline_feature","reference_feature","regression","repeatability"].map(name=>({name,outcome:"pass",detail:"fixture"})),mutantsKilled:3,mutantsTotal:3,repeatsPassed:3,repeatsTotal:3,status:"accepted"};
@@ -27,4 +27,26 @@ describe("advanced intelligence",()=>{
   for(const r of [{...report,fixture:true},{...report,bound:false},{...report,rows:report.rows.slice(1)},{...report,rows:[attempt("x",1,"error"),...report.rows.slice(1)]},{...report,modelIds:["x"],rows:report.rows.slice(0,3)}])expect(calibrateReport(r,[task])[0]?.observed).toBe("unrated");
   expect(calibrateReport(report,[{...task,id:"missing"}])[0]?.rate).toBeNull();
  });
+});
+
+
+it("distinguishes high overlap with changed numeric or negative constraints",()=>{
+ const left={...task,requirements:["Preserve terminal output and allow a maximum of 20 characters"]};
+ const right={...task,id:"b",requirements:["Preserve terminal output and allow a maximum of 30 characters"]};
+ expect(diversitySignals([left,right])[0]).toMatchObject({flag:false,kind:"constraint difference"});
+ expect(diversitySignals([{...task,requirements:["Allow the parser to process input and preserve the output exactly"]},{...task,id:"b",requirements:["Do not allow the parser to process input and preserve the output exactly"]}])[0]).toMatchObject({flag:false,kind:"constraint difference"});
+});
+it("preserves unknown telemetry and explicit rejection categories",()=>{
+ expect(rejectionDetails([{status:"accepted"},{status:"rejected",phase:"tests",family:"Business rules",category:"candidate_rejected",reason:"Bad mapping",tokens_reported:12,duration_ms:20},{status:"rejected"}])).toEqual([
+  {id:1,phase:"tests",family:"Business rules",category:"candidate_rejected",reason:"Bad mapping",tokens:12,duration:20},
+  {id:2,phase:"unclassified",family:"Unknown family",category:"unclassified",reason:"No reason recorded",tokens:null,duration:null}
+ ]);
+});
+it("withholds duplicate and aliased attempts, reports model disagreement",()=>{
+ const dup=[report.rows[0]!,report.rows[0]!,...report.rows.slice(2)];
+ expect(calibrateReport({...report,rows:dup},[task])[0]?.observed).toBe("unrated");
+ const alias=report.rows.map(r=>({...r,providerModel:"same"}));
+ expect(calibrateReport({...report,rows:alias},[task])[0]?.observed).toBe("unrated");
+ const split=report.rows.map(r=>r.model==="x"?r:{...r,outcome:"fail" as const,reward:0});
+ expect(calibrateReport({...report,rows:split},[task])[0]).toMatchObject({observed:"medium",modelSpread:1});
 });

@@ -194,14 +194,23 @@ def calibrate(records,expected_per_task=None):
     result=[]
     for task, rows in sorted(tasks.items()):
         valid=[r for r in rows if r["outcome"]!="error"]
-        models={r.get("providerModel",r["model"]).casefold() for r in valid}
-        identities=[(r["model"],r.get("repetition",i+1)) for i,r in enumerate(valid)]
+        models={r.get("providerModel",r["model"]).strip().casefold() for r in valid}
+        identities=[(r["model"],r.get("repetition")) for r in valid]
         complete=expected_per_task is None or len(rows)==expected_per_task
         distinct_trials=len(set(identities))==len(identities)
+        per_model=defaultdict(list)
+        for row in valid:
+            per_model[row["model"]].append(row)
+        balanced=len(models)==len(per_model) and len({len(group) for group in per_model.values()})==1
+        explicit_matrix=all(
+            {r.get("repetition") for r in group}==set(range(1,len(group)+1))
+            and len({r.get("providerModel",r["model"]).strip().casefold() for r in group})==1
+            for group in per_model.values()
+        )
         pass_rate=sum(r["outcome"]=="pass" for r in valid)/len(valid) if valid else None
         # Small observed sample, not psychometric calibration.
         label="unrated"
-        if complete and distinct_trials and len(valid)>=6 and len(models)>=2 and len(valid)==len(rows) and not any(r.get("fixture") for r in rows):
+        if complete and distinct_trials and len(valid)>=6 and len(models)>=2 and len(valid)==len(rows) and not any(r.get("fixture") for r in rows) and balanced and explicit_matrix:
             label="easy" if pass_rate>=.8 else "hard" if pass_rate<.3 else "medium"
         result.append({"taskId":task,"observedDifficulty":label,"validTrials":len(valid),
                        "distinctModels":len(models),"passRate":pass_rate,"passRateWilson95":wilson_interval(sum(r["outcome"]=="pass" for r in valid),len(valid)),"complete":complete,"fixture":any(r.get("fixture") for r in rows)})

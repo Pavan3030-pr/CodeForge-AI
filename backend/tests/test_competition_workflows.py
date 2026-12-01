@@ -54,6 +54,8 @@ def test_five_family_orchestration(tmp_path,orchestration):
     m=read_manifest(out)
     assert m["matrix_and_mutation_ready"] and not m["submission_ready"]
     assert len(m["accepted"])==5 and len(m["attempts"])==5
+    assert all(a["category"]=="accepted" and a["duration_ms"]>=0 and a["tokens_reported"]==0 for a in m["attempts"])
+    assert len(m["attempts"][-1]["similarity"])==4
     assert {r["family"] for r in m["accepted"]}==set(f.FAMILIES)
     assert events[-1][0]=="export"
     assert len(list((out/"tasks").iterdir()))==5
@@ -305,6 +307,7 @@ def test_generation_rejects_duplicate_requirements(tmp_path,orchestration):
     m=read_manifest(out)
     assert len(m["accepted"])==1
     assert any("Duplicate" in r.get("reason","") for r in m["attempts"])
+    assert any(a["category"]=="candidate_rejected" and any(p["duplicate"] for p in a["similarity"]) for a in m["attempts"])
 
 @pytest.mark.parametrize("allow_repair",[True,False])
 def test_candidate_repairs_invalid_tests(tmp_path,monkeypatch,candidate_setup,allow_repair):
@@ -769,3 +772,15 @@ def test_live_release_rejects_fixture_generation_even_with_complete_reports(tmp_
     with pytest.raises(ArtifactError,match="Fixture or draft"):
         release.export_live_evidence(run,review_dir,benchmark_dir,destination)
     assert not destination.exists()
+
+
+def test_candidate_attempt_tracks_specific_failure_stage_and_consumption(tmp_path,monkeypatch,orchestration):
+    def build(root,candidate,provider,budget,spec,context,baseline,progress):
+        progress("tests","running","Preparing tests")
+        budget.charge(12)
+        raise ValueError("Test contract rejected")
+    monkeypatch.setattr(f,"build_candidate",build)
+    assert not f.generate(tmp_path,tmp_path/"out",Generator())
+    attempts=read_manifest(tmp_path/"out")["attempts"]
+    assert len(attempts)==15
+    assert all(a["phase"]=="tests" and a["category"]=="candidate_rejected" and a["tokens_reported"]==12 for a in attempts)
