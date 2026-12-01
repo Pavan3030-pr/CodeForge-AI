@@ -242,3 +242,27 @@ def test_api_preview_origin_and_untrusted_origin(tmp_path):
         for origin in ("http://localhost:4173","http://127.0.0.1:4173"):
             assert client.post("/api/v1/runs",json={},headers={"Origin":origin}).status_code==422
         assert client.post("/api/v1/runs",json={},headers={"Origin":"https://untrusted.example"}).status_code==403
+
+
+@pytest.mark.parametrize("token",["short","a"*32+"!","a"*257])
+def test_operator_token_configuration_rejects_weak_format(tmp_path,monkeypatch,token):
+    monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN",token)
+    with pytest.raises(ValueError,match="CODEFORGE_OPERATOR_TOKEN"):
+        api.create_app(tmp_path/"db")
+
+def test_optional_operator_token_protects_all_routes(tmp_path,monkeypatch):
+    token="A"*32
+    monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN",token)
+    with TestClient(api.create_app(tmp_path/"db"),base_url="http://localhost:8000") as client:
+        for route in ("/api/v1/health","/api/v1/runs","/docs","/openapi.json"):
+            response=client.get(route)
+            assert response.status_code==401 and response.headers["www-authenticate"]=="Bearer"
+            assert response.headers["cache-control"]=="no-store" and token not in response.text
+        assert client.post("/api/v1/runs",json={},headers={"Authorization":"Bearer "+"B"*32}).status_code==401
+        headers={"Authorization":"Bearer "+token}
+        response=client.get("/api/v1/health",headers=headers)
+        assert response.status_code==200 and response.headers["cache-control"]=="no-store"
+        assert response.headers["x-content-type-options"]=="nosniff"
+        assert client.post("/api/v1/runs",json={},headers=headers).status_code==422
+        assert client.get("/api/v1/health",headers={**headers,"Origin":"https://untrusted.example"}).status_code==403
+        assert client.get("http://untrusted.example/api/v1/health",headers=headers).status_code==400

@@ -12,6 +12,8 @@ def verify_live_evidence(run, review_dir, benchmark_dir):
     manifest=load_manifest(run)
     verification=report(run)
     require(verification["fivePackageGate"],"Five verified packages required")
+    require(not manifest.get("fixture_only",False) and not manifest.get("draft_only",False),
+            "Fixture or draft generation cannot qualify as live evidence")
     binding=hashlib.sha256(safe_child(run,"manifest.json").read_bytes()).hexdigest()
     packages={r["task"]:r["sha256"] for r in manifest["accepted"]}
     review=read_json(safe_child(review_dir,"independent-review.json"))
@@ -71,5 +73,8 @@ def verify_live_evidence(run, review_dir, benchmark_dir):
 
 def export_live_evidence(run, review_dir, benchmark_dir, destination):
     verified=verify_live_evidence(run,review_dir,benchmark_dir)
-    destination.write_bytes(archive(run))
-    return verified
+    data=archive(run)
+    # Exclusive creation preserves previously exported evidence; no silent overwrite.
+    with destination.open("xb") as stream:
+        stream.write(data)
+    return {**verified,"archiveSha256":hashlib.sha256(data).hexdigest(),"archiveBytes":len(data)}

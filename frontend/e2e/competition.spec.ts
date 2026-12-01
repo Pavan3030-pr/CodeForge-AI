@@ -57,4 +57,8 @@ test("benchmark import rejects a different generation with identical task IDs",a
  await page.getByLabel("Import benchmark JSON").setInputFiles({name:"matching.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(benchmark))});
  await expect(page.getByText(/Manifest and package hashes match/)).toBeVisible();
  await expect(page.getByRole("heading",{name:"solver-a"})).toBeVisible();
+ await page.getByLabel("Import benchmark JSON").setInputFiles({name:"invalid.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+ await expect(page.getByRole("alert")).toBeVisible();
+ await expect(page.getByRole("heading",{name:"solver-a"})).toHaveCount(0);
+ await expect(page.getByText(/Manifest and package hashes match/)).toHaveCount(0);
 });

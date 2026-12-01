@@ -272,3 +272,16 @@ def test_package_file_type_changes_during_open(tmp_path,monkeypatch):
     monkeypatch.setattr(evaluation,"os",OSProxy())
     with pytest.raises(ValueError,match="changed type"):
         evaluation.package_hashes(tmp_path)
+
+
+def test_review_retrieval_reserves_rare_requirement_context():
+    from codeforge.competition.intelligence import Segment, review_excerpts, render
+    spec=Spec(title="Add common conversion behavior",family="Business rules",difficulty="easy",
+              requirements=["Support common conversion behavior","Preserve rare timezone offset"])
+    common=[Segment("src/click/types.py",i,i,"common conversion behavior "*8) for i in range(1,31)]
+    rare=Segment("tests/test_time.py",1,2,"rare timezone offset")
+    excerpts=review_excerpts(common+[rare],spec,limit=1500)
+    assert rare in excerpts and len(excerpts)==len(set(excerpts))
+    assert len(render(excerpts))<=1500 and len(excerpts)<=24
+    assert review_excerpts([],spec)==[]
+    assert len(review_excerpts(common+[rare],spec,limit=10000))<=24

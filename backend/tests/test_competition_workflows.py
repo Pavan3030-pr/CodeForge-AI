@@ -601,6 +601,12 @@ def test_live_release_export_requires_linked_complete_evidence(tmp_path,live_rel
     assert result["liveEvidenceGate"] and not result["submissionReady"]
     assert result["benchmarkAttempts"]==30 and result["observedSolverTrials"]==10
     assert result["independentReviews"]==5 and path.read_bytes()==b"serialized archive fixture"
+    import hashlib
+    assert result["archiveSha256"]==hashlib.sha256(path.read_bytes()).hexdigest()
+    assert result["archiveBytes"]==path.stat().st_size
+    with pytest.raises(FileExistsError):
+        release.export_live_evidence(run,review_dir,benchmark_dir,path)
+    assert path.read_bytes()==b"serialized archive fixture"
 
 @pytest.mark.parametrize("mode,reason",[
     ("gate","Five verified"),("binding","different generation"),("reviewer","reviewer identity"),
@@ -748,3 +754,15 @@ def test_cli_passes_resume_flag(tmp_path,monkeypatch):
         return [{"outcome":"pass"}]
     monkeypatch.setattr(cli,"benchmark",invoke)
     assert cli.main()==0
+
+
+@pytest.mark.parametrize("flag",["fixture_only","draft_only"])
+def test_live_release_rejects_fixture_generation_even_with_complete_reports(tmp_path,monkeypatch,live_release_contract,flag):
+    from codeforge.competition.artifacts import ArtifactError
+    release,run,review_dir,benchmark_dir,review,benchmark,save=live_release_contract
+    manifest=release.load_manifest(run)
+    monkeypatch.setattr(release,"load_manifest",lambda p:{**manifest,flag:True})
+    destination=tmp_path/"blocked.zip"
+    with pytest.raises(ArtifactError,match="Fixture or draft"):
+        release.export_live_evidence(run,review_dir,benchmark_dir,destination)
+    assert not destination.exists()

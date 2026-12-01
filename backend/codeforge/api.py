@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import os
+import secrets
 from pathlib import Path
 import re
 import threading
@@ -20,6 +21,9 @@ from .competition.baseline import REPOSITORY, COMMIT, HARBOR_VERSION
 from .competition.factory import FAMILIES
 
 def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mode=None,artifact_root=None):
+    operator_token=os.getenv("CODEFORGE_OPERATOR_TOKEN","")
+    if operator_token and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}",operator_token):
+        raise ValueError("CODEFORGE_OPERATOR_TOKEN must be 32–256 URL-safe characters")
     path=Path(store_path or os.getenv("CODEFORGE_DB","data/runs.sqlite3"))
     store=Store(path)
     root=Path(artifact_root or path.parent/"competition-runs").resolve()
@@ -48,6 +52,11 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
                                      "http://localhost:8000","http://127.0.0.1:8000",
                                      "http://localhost:4173","http://127.0.0.1:4173"}:
             return JSONResponse({"detail":"Origin not permitted"},status_code=403)
+        if operator_token and not secrets.compare_digest(
+            request.headers.get("authorization","").encode("utf-8"),("Bearer "+operator_token).encode("utf-8")
+        ):
+            return JSONResponse({"detail":"Operator authorization required"},status_code=401,
+                                headers={"WWW-Authenticate":"Bearer","Cache-Control":"no-store"})
         if request.method=="POST":
             try:
                 size=int(request.headers.get("content-length","-1"))
@@ -55,7 +64,10 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
                 size=-1
             if size<0 or size>16384:
                 return JSONResponse({"detail":"Request length required; maximum 16 KiB"},status_code=413)
-        return await call_next(request)
+        response=await call_next(request)
+        response.headers["Cache-Control"]="no-store"
+        response.headers["X-Content-Type-Options"]="nosniff"
+        return response
 
     @app.get("/api/v1/health")
     def health():

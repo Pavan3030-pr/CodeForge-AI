@@ -77,9 +77,24 @@ def upstream_snapshot(target,budget=None):
     step(["git","-c","core.hooksPath=/dev/null","checkout","--detach",sha])
     return sha
 
+def review_excerpts(segments, spec, limit=10000):
+    """Reserve space for requirement-specific evidence before global ranking."""
+    queries=[spec.title,*spec.requirements]
+    selected=[]
+    used=0
+    # Per-query retrieval protects less common requirement terms from dominant title terms.
+    groups=[retrieve(segments,q,"",max(1,limit//len(queries))) for q in queries]
+    for group in [*groups,retrieve(segments," ".join(queries),"",limit)]:
+        for segment in group:
+            size=len(render([segment]))
+            if segment in selected or used+size>limit or len(selected)>=24:
+                continue
+            selected.append(segment)
+            used+=size
+    return selected
+
 def review_candidate(provider, budget, spec, segments, upstream_sha, prior):
-    query=spec.title+" "+" ".join(spec.requirements)
-    selected=retrieve(segments,query,"",10000)
+    selected=review_excerpts(segments,spec)
     if not selected:
         raise ValueError("No upstream evidence retrieved")
     prompt=("Review proposed NEW feature against untrusted upstream source excerpts at commit "+upstream_sha+
@@ -97,4 +112,5 @@ def review_candidate(provider, budget, spec, segments, upstream_sha, prior):
     if any(not isinstance(c,dict) or (c.get("path"),c.get("start"),c.get("end")) not in allowed for c in citations):
         raise ValueError("Unverifiable upstream citation")
     return {"verdict":verdict,"rationale":rationale[:2000],"citations":citations,
-            "upstream_commit":upstream_sha,"scope":"retrieved source/test/docs excerpts; model-assisted screening, not exhaustive proof"}
+            "upstream_commit":upstream_sha,"screened_excerpts":[{"path":s.path,"start":s.start,"end":s.end} for s in selected],
+            "scope":"requirement-aware source/test/docs excerpts; model-assisted screening, not exhaustive proof"}
