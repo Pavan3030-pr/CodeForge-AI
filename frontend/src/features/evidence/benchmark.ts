@@ -1,7 +1,7 @@
 import {record,competition} from "../pipeline/competition";
 import type {Evidence,Result} from "./model";
 export type BenchmarkAttempt=Result&{providerModel:string;repetition:number;category:string;reward:number|null;tokens:number;fixture:boolean;budget:{tokens:number;seconds:number}};
-export type BenchmarkReport={rows:BenchmarkAttempt[];expected:number;fixture:boolean;manifestHash:string;budget:{tokens:number;seconds:number};repetitions:number;bound:boolean};
+export type BenchmarkReport={rows:BenchmarkAttempt[];expected:number;fixture:boolean;manifestHash:string;budget:{tokens:number;seconds:number};repetitions:number;bound:boolean;taskIds:string[];modelIds:string[]};
 const integer=(v:unknown,min:number,max:number):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min&&v<=max;
 const number=(v:unknown):v is number=>typeof v==="number"&&Number.isFinite(v)&&v>=0;
 const hash=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
@@ -35,5 +35,5 @@ export function parseBenchmark(v:unknown,evidence:Evidence):BenchmarkReport{
   const key=JSON.stringify([x.taskId,x.model,x.repetition]);if(seen.has(key))throw new Error("Duplicate benchmark attempt.");seen.add(key);
   rows.push({taskId:x.taskId,model:x.model,providerModel:x.providerModel,repetition:x.repetition,outcome:x.outcome,category:x.category,durationMs:x.durationMs,costUsd:x.costUsd,reward:x.reward,tokens:x.tokens,fixture:v.fixture,budget:{tokens:budget.tokens,seconds:budget.seconds}});
  }
- return {rows,expected,fixture:v.fixture,manifestHash:v.source_manifest_sha256,budget:{tokens:budget.tokens,seconds:budget.seconds},repetitions:v.repetitions,bound};
+ return {rows,expected,fixture:v.fixture,manifestHash:v.source_manifest_sha256,budget:{tokens:budget.tokens,seconds:budget.seconds},repetitions:v.repetitions,bound,taskIds:[...tasks] as string[],modelIds:[...models] as string[]};
 }

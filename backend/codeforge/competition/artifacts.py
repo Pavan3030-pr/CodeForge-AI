@@ -13,7 +13,7 @@ from .packaging import RUNNER, VERIFIER
 from .traceability import validate_trace, attach_observations
 from .evaluation import package_hashes
 from .harbor import accepted
-from .quality import mutation_gate, mutation_killed, patch_fingerprint, requirement_overlap
+from .quality import mutation_gate, mutation_killed, patch_fingerprint, near_duplicate
 
 class ArtifactError(ValueError):
     pass
@@ -195,7 +195,7 @@ def report(run):
     families={r["family"] for r in results if r["verified"]}
     verified=sum(r["verified"] for r in results)
     from .factory import FAMILIES
-    distinct=all(requirement_overlap(x["requirements"],y["requirements"])<.8
+    distinct=all(not near_duplicate(x["requirements"],y["requirements"])
                  for i,x in enumerate(m["accepted"]) for y in m["accepted"][i+1:])
     ready=verified==5 and families==set(FAMILIES) and distinct and m.get("matrix_and_mutation_ready") is True
     return {"repository":REPOSITORY,"commit":COMMIT,"harborVersion":HARBOR_VERSION,

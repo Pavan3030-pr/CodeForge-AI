@@ -285,3 +285,14 @@ def test_review_retrieval_reserves_rare_requirement_context():
     assert len(render(excerpts))<=1500 and len(excerpts)<=24
     assert review_excerpts([],spec)==[]
     assert len(review_excerpts(common+[rare],spec,limit=10000))<=24
+
+
+def test_normalized_paraphrase_screen_preserves_numbers_and_negation():
+    from codeforge.competition.quality import normalized_requirements, near_duplicate
+    left=["The parser must permit option 2","Retain output"]
+    right=["Allow parser option 2","Preserve the output"]
+    assert normalized_requirements(left)==normalized_requirements(right)
+    assert near_duplicate(left,right)
+    assert near_duplicate(["Same exact behavior"],["Same exact behavior"])
+    assert not near_duplicate(["Allow port 2"],["Reject port 3"])
+    assert not near_duplicate(["Allow port 2"],["Do not allow port 2"])

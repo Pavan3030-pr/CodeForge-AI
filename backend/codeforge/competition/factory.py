@@ -6,7 +6,7 @@ from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, prepare_clone, run_baseline
 from .packaging import write_task, validate_patch
 from .harbor import accepted
-from .quality import requirement_overlap
+from .quality import near_duplicate
 from .intelligence import index, symbols, retrieve, render, upstream_snapshot, review_candidate
 from .traceability import validate_trace, failed_requirements, attach_observations
 from .validation import validate_matrix, validate_strength
@@ -147,7 +147,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
         for attempt in range(1,4):
             candidate=out/"candidates"/(str(list(FAMILIES).index(family)+1)+"-"+str(attempt))
             candidate.mkdir(parents=True)
-            entry={"family":family,"attempt":attempt,"status":"rejected","candidate":str(candidate.relative_to(out))}
+            entry={"family":family,"attempt":attempt,"status":"rejected","phase":"requirements","candidate":str(candidate.relative_to(out))}
             try:
                 budget.seconds()
                 progress("requirements","running",f"{family}: candidate {attempt}/3")
@@ -164,8 +164,9 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 entry["title"]=spec.title
                 write_json(candidate/"spec.json",spec.model_dump())
                 sig=hashlib.sha256(" ".join(sorted(" ".join(x.lower().split()) for x in spec.requirements)).encode()).hexdigest()
-                if sig in seen or any(requirement_overlap(spec.requirements,r["requirements"])>=.8 for r in records):
+                if sig in seen or any(near_duplicate(spec.requirements,r["requirements"]) for r in records):
                     raise ValueError("Duplicate or highly overlapping requirements")
+                entry["phase"]="novelty"
                 review=review_candidate(provider,budget,spec,upstream_index,upstream_sha,prior)
                 write_json(candidate/"novelty-review.json",review)
                 if review["verdict"]!="novel":
@@ -174,6 +175,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 context="Untrusted baseline source and existing tests:\n"+render(excerpts)+"\nSpecification: "+spec.model_dump_json()
                 write_json(candidate/"source-context.json",[{"path":s.path,"start":s.start,"end":s.end} for s in excerpts])
                 progress("requirements","passed","Candidate reviewed against upstream excerpts")
+                entry["phase"]="validation"
                 task,evidence=build_candidate(root,candidate,provider,budget,spec,context,baseline,progress=progress)
                 budget.seconds()
                 next_id=next(i for i in range(1,6) if not (task_root/f"click-task-{i:03d}").exists())
@@ -182,6 +184,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 records.append({"task":target.name,"family":family,"title":spec.title,"requirements":spec.requirements,
                     "difficulty":spec.difficulty,"novelty_review":review,"candidate":entry["candidate"],**evidence})
                 seen.add(sig)
+                entry["phase"]="accepted"
                 entry["status"]="accepted"
                 attempts.append(entry)
                 save_manifest()

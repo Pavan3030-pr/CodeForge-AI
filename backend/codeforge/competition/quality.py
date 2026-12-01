@@ -27,3 +27,16 @@ def requirement_overlap(left, right):
     words = lambda values: set(re.findall(r"[a-z][a-z0-9_]+", " ".join(values).lower()))
     a,b = words(left), words(right)
     return len(a & b)/len(a | b) if a | b else 1.0
+
+# Conservative paraphrase normalization; this is not embedding-based semantic proof.
+_ALIASES={"permit":"allow","permits":"allow","allows":"allow","rejects":"reject",
+          "disallow":"reject","disallows":"reject","accepts":"accept",
+          "preserves":"preserve","retains":"preserve","retain":"preserve"}
+_FILLER={"a","an","the","must","should","shall","to","please"}
+
+def normalized_requirements(values):
+    return frozenset(tuple(sorted(_ALIASES.get(word,word) for word in re.findall(
+        r"[a-z0-9]+",text.casefold()) if word not in _FILLER)) for text in values)
+
+def near_duplicate(left,right):
+    return requirement_overlap(left,right)>=.8 or normalized_requirements(left)==normalized_requirements(right)
