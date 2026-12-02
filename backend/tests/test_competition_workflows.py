@@ -1205,3 +1205,83 @@ def test_cli_checkpoint_failure_is_controlled(monkeypatch,tmp_path,capsys):
     monkeypatch.setattr(sys,"argv",["codeforge","generate","--source",str(tmp_path),"--out",str(tmp_path/"out")])
     assert cli.main()==2
     assert "CHECKPOINT_BLOCKED" in capsys.readouterr().err
+
+@pytest.mark.parametrize("args,expected",[
+    (["status"],"--run required"),(["generate"],"--out required")
+])
+def test_cli_new_required_arguments(monkeypatch,capsys,args,expected):
+    monkeypatch.setattr(sys,"argv",["codeforge",*args])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code==2
+    assert expected in capsys.readouterr().err
+
+@pytest.mark.parametrize("error,code,message",[
+    (BudgetExceeded("secret"),2,"EXECUTION_STOPPED"),
+    (RunCancelled("secret"),2,"EXECUTION_STOPPED"),
+    (ProviderFailure("provider_transport"),2,"EXECUTION_STOPPED"),
+    (KeyboardInterrupt(),130,"EXECUTION_INTERRUPTED"),
+    (ValueError("secret"),2,"EXECUTION_FAILED"),
+    (RuntimeError("secret"),2,"EXECUTION_FAILED"),
+    (OSError("secret"),2,"EXECUTION_FAILED"),
+])
+def test_cli_controlled_execution_errors(monkeypatch,capsys,error,code,message):
+    def fail(): raise error
+    monkeypatch.setattr(cli,"execute",fail)
+    assert cli.main()==code
+    err=capsys.readouterr().err
+    assert message in err and "secret" not in err and "Traceback" not in err
+
+@pytest.mark.parametrize("mode",[
+    "non_object","version_type","version","model","pending_type","saved","usage","prefix",
+    "closed","empty","active_without_request","nonzero","invalid_row","wrong_model","missing_cost","invalid_tokens","negative_tokens"
+])
+def test_status_validates_identity_usage_and_resolution(tmp_path,live_parent,mode):
+    from codeforge.competition.usage_journal import JOURNAL,durable_write,generation_status
+    from codeforge.competition.artifacts import ArtifactError
+    previous,manifest,save=live_parent
+    manifest["usage_journal_version"]=1
+    state={"version":1,"model":manifest["model"],"pending":False,
+           "usage":list(manifest["provider_usage"])}
+    if mode=="non_object": state=[]
+    elif mode=="version_type": state["version"]=True
+    elif mode=="version": state["version"]=2
+    elif mode=="model": state["model"]="other"
+    elif mode=="pending_type": state["pending"]=1
+    elif mode=="saved": manifest["provider_usage"]=None
+    elif mode=="usage": state["usage"]=None
+    elif mode=="prefix": state["usage"]=[]
+    elif mode=="empty":
+        manifest["provider_usage"]=[]
+        state["usage"]=[]
+    elif mode=="active_without_request": state["pending"]=True
+    elif mode in {"nonzero","invalid_row","wrong_model","missing_cost","invalid_tokens","negative_tokens"}:
+        row={"model":manifest["model"],"cost_usd":0,"total_tokens":3}
+        if mode=="nonzero": row["cost_usd"]=1
+        elif mode=="invalid_row": row=None
+        elif mode=="wrong_model": row["model"]="other"
+        elif mode=="missing_cost": row.pop("cost_usd")
+        elif mode=="invalid_tokens": row["total_tokens"]=True
+        elif mode=="negative_tokens": row["total_tokens"]=-1
+        state["usage"].append(row)
+    manifest["attempts"]=[{"family":"Business rules","attempt":1,"phase":"requirements","category":"rejected","reason":"private"}]
+    save()
+    durable_write(previous/JOURNAL,state)
+    if mode in {"non_object","version_type","version","model","pending_type","saved","usage","prefix"}:
+        with pytest.raises(ArtifactError):
+            generation_status(previous)
+    else:
+        result=generation_status(previous)
+        assert result["usage_checkpoint_resolved"]==(mode in {"closed","empty"})
+        assert result["recorded_zero_cost"]==(mode in {"closed","empty","active_without_request"})
+        assert result["request"] is None
+        assert "reason" not in result["last_attempt"]
+        assert json.loads((previous/JOURNAL).read_text())==state
+
+@pytest.mark.parametrize("key",["bad key","key\n","key\x01","keyé"])
+def test_provider_env_rejects_invalid_key(monkeypatch,key):
+    monkeypatch.setenv("CODEFORGE_AI_ENDPOINT","https://openrouter.ai/api/v1/chat/completions")
+    monkeypatch.setenv("CODEFORGE_AI_MODEL","test/model:free")
+    monkeypatch.setenv("CODEFORGE_AI_KEY",key)
+    with pytest.raises(ValueError,match="contains invalid characters"):
+        ChatProvider.from_env()
