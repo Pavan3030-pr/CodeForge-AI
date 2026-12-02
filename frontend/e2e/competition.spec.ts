@@ -101,3 +101,24 @@ test("intelligence similarity filter separates changed constraints from duplicat
  const axe=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze();
  expect(axe.violations).toEqual([]);
 });
+
+
+test("verified passport exposes interactive trace and observed mutation matrix",async({page})=>{
+ const task=tasks[0]!;
+ const feat=(passed:string[],failed:string[])=>({feature:{ids:["test_a","test_b"],passed,failed}});
+ const passport={task:task.id,title:task.title,family:task.family,difficulty:"easy",packageVerified:true,commit:competition.ref,repository:competition.repository,harborVersion:"0.25.0",requirements:["First requirement","Second requirement"],nop:{reward:0,...feat([],["test_a","test_b"])},oracle:{reward:1,...feat(["test_a","test_b"],[])},oracle_repeats:[{reward:1},{reward:1}],mutations:[{killed:true,trial:feat(["test_b"],["test_a"])},{killed:true,trial:feat(["test_a"],["test_b"])},{killed:true,trial:feat([],["test_a","test_b"])}],traceability:[{requirement:1,tests:["test_a"],nop_failed:true,oracle_passed:true},{requirement:2,tests:["test_b"],nop_failed:true,oracle_passed:true}],sha256:Object.fromEntries(Array.from({length:12},(_,i)=>["file"+i,"a".repeat(64)]))};
+ await page.route("**/api/v1/runs/"+runId+"/evidence",r=>r.fulfill({json:evidence}));
+ await page.route("**/api/v1/runs/"+runId+"/tasks/"+task.id+"/passport",r=>r.fulfill({json:passport}));
+ await page.goto("/#/validation");await page.getByLabel("Run ID").fill(runId);await page.getByRole("button",{name:"Fetch",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();
+ await page.evaluate(()=>{location.hash="#/inspector"});await page.getByRole("button",{name:"Verify passport"}).click();
+ const matrix=page.getByRole("region",{name:"Mutation detection matrix"});
+ await expect(matrix.getByRole("row")).toHaveCount(3);
+ await page.getByRole("button",{name:"R1",exact:true}).click();
+ await expect(matrix.getByRole("row")).toHaveCount(2);
+ await expect(matrix.getByText("test_a",{exact:true})).toBeVisible();
+ await expect(matrix.getByText("test_b",{exact:true})).toHaveCount(0);
+ await page.getByRole("button",{name:"All requirements"}).click();
+ await expect(matrix.getByRole("row")).toHaveCount(3);
+ const axe=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze();expect(axe.violations).toEqual([]);
+});
