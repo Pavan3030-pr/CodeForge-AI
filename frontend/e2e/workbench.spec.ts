@@ -75,3 +75,20 @@ test("run receipt survives navigation and status uses API only",async({page},tes
 test("benchmark comparisons can restrict shared task IDs",async({page},testInfo)=>{const e={...fixture,benchmarks:[...fixture.benchmarks,{taskId:"t1",model:"second-model",outcome:"fail",durationMs:2000,costUsd:.01},{taskId:"t2",model:"second-model",outcome:"pass",durationMs:1000,costUsd:.02}]};await page.goto("/#/validation");await page.getByLabel("Import evidence JSON").setInputFiles({name:"bench.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(e))});await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();await page.evaluate(()=>{location.hash="#/benchmarks"});await expect(page.getByRole("heading",{name:"second-model"})).toBeVisible();await auditNewView(page);await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:testInfo.outputPath("benchmark.png"),fullPage:true});await page.getByLabel("Shared task IDs only").check();await expect(page.getByRole("img",{name:"0 passed, 1 failed, 0 errors"})).toBeVisible();});
 
 test("status failure retains receipt for manual recovery",async({page})=>{await page.route("**/api/v1/runs",r=>r.fulfill({json:{runId:"recover-run"}}));await page.route("**/api/v1/runs/recover-run",r=>r.fulfill({status:503,json:{}}));await page.goto("/#/repositories");await page.getByLabel("GitHub repository URL").fill("https://github.com/acme/shop");await page.getByRole("button",{name:"Save repository draft"}).click();await page.goto("/#/factory");await page.getByLabel("Authorize this run and its provider budget").check();await page.getByRole("button",{name:"Start run"}).click();const response=page.waitForResponse(res=>res.url().endsWith("/api/v1/runs/recover-run")&&res.status()===503);await page.getByLabel("Refresh every 4 seconds").click();await response;await expect(page.getByRole("alert").filter({hasText:"HTTP 503"})).toBeVisible();await expect(page.getByLabel("Refresh every 4 seconds")).not.toBeChecked();await expect(page.getByRole("button",{name:"Fetch evidence"})).toBeEnabled();});
+
+test("approved light product identity and actual evidence overview",async({page},testInfo)=>{
+ await page.goto("/");
+ await expect(page.getByRole("img",{name:"Source code, independent verification and packaged evaluation evidence"})).toBeVisible();
+ await expect(page.locator(".hero")).toHaveCSS("background-color","rgb(239, 230, 209)");
+ await expect(page.locator(".hero-actions .primary")).toHaveCSS("background-color","rgb(20, 100, 71)");
+ await page.screenshot({path:testInfo.outputPath("emerald-landing.png"),fullPage:true});
+ await load(page);
+ await page.evaluate(()=>{location.hash="#/workspace"});
+ await expect(page.getByRole("heading",{name:"Evidence at a glance"})).toBeVisible();
+ await expect(page.getByRole("progressbar",{name:"Client gate eligible"})).toHaveAttribute("value","1");
+ await expect(page.getByRole("progressbar",{name:"Client gate eligible"})).toHaveAttribute("max","2");
+ await expect(page.getByRole("progressbar",{name:"Mutants detected"})).toHaveAttribute("value","11");
+ await expect(page.getByRole("progressbar",{name:"Repeat executions passed"})).toHaveAttribute("value","6");
+ await auditNewView(page);
+ await page.screenshot({path:testInfo.outputPath("emerald-workspace.png"),fullPage:true});
+});
