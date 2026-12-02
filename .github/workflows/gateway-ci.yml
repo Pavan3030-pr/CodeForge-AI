@@ -30,7 +30,7 @@ jobs:
       - name: Install gateway test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y nginx openssl
+          sudo apt-get install -y nginx openssl age
           nginx -v
       - name: Verify TLS gateway with actual API
         run: python deploy/test_gateway.py

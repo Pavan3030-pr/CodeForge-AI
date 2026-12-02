@@ -10,6 +10,9 @@ from zipfile import ZipFile
 import host_preflight as host
 import release_bundle as bundle
 import purge_run
+import secure_backup
+import subprocess
+import shutil
 import sqlite3
 import fcntl
 import os
@@ -59,6 +62,42 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(con.execute("SELECT id FROM runs").fetchall(),[(other,)])
             with self.assertRaises(ValueError): purge_run.purge(state,"../secret",True)
 
+    @unittest.skipUnless(shutil.which("age") and shutil.which("age-keygen"),"age CLI required")
+    def test_encrypted_database_backup_and_restore(self):
+        from codeforge.store import Store
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            identity=root/"identity"
+            subprocess.run(["age-keygen","-o",str(identity)],check=True,capture_output=True)
+            identity.chmod(0o600)
+            recipient=subprocess.check_output(["age-keygen","-y",str(identity)],text=True).strip()
+            source=root/"db"
+            store=Store(source)
+            store.create("a")
+            store.update("a",status="completed",evidence={"private":"secret-fixture"})
+            source.chmod(0o600)
+            for suffix in ("-wal","-shm"):
+                sidecar=source.with_name(source.name+suffix)
+                if sidecar.exists(): sidecar.chmod(0o600)
+            encrypted=root/"backup.age"
+            secure_backup.encrypt(source,encrypted,recipient)
+            self.assertEqual(encrypted.stat().st_mode&0o777,0o600)
+            self.assertNotIn(b"secret-fixture",encrypted.read_bytes())
+            original=encrypted.read_bytes()
+            with self.assertRaises(FileExistsError): secure_backup.encrypt(source,encrypted,recipient)
+            self.assertEqual(encrypted.read_bytes(),original)
+            restored=root/"restored"
+            secure_backup.restore(encrypted,restored,identity)
+            self.assertEqual(Store(restored).read("a")[1],{"private":"secret-fixture"})
+            tampered=root/"tampered.age"
+            tampered.write_bytes(original[:-10])
+            tampered.chmod(0o600)
+            with self.assertRaises(subprocess.CalledProcessError): secure_backup.restore(tampered,root/"bad",identity)
+            self.assertFalse((root/"bad").exists())
+            identity.chmod(0o644)
+            with self.assertRaises(ValueError): secure_backup.restore(encrypted,root/"unsafe",identity)
+            with self.assertRaises(ValueError): secure_backup.encrypt(source,root/"bad.age","invalid")
+
     def test_paths(self):
         for name in ("../secret", "/etc/passwd", "frontend/dist/../secret",
                      "frontend/dist/.env", "frontend/dist/a\\b", "backend/.env",
@@ -72,7 +111,7 @@ class ReleaseTests(unittest.TestCase):
             p = Path(tmp) / "release.zip"
             files = {name: b"fixture" for name in (
                 "backend/codeforge/api.py", "backend/requirements-harbor.lock",
-                "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py",
+                "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py",
                 "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example")}
             files["frontend/dist/index.html"] = b'<div data-prerendered="landing"></div>'
             m = {"schema": 1, "commit": "a"*40,
