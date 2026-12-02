@@ -14,7 +14,10 @@ def main():
     parser.add_argument("--tokens",type=int,default=500000)
     parser.add_argument("--seconds",type=int,default=7200)
     parser.add_argument("--resume",action="store_true",help="Continue a benchmark from committed attempt checkpoints")
+    parser.add_argument("--resume-from",type=Path,help="Verified previous generation directory; write to a NEW --out directory")
     args=parser.parse_args()
+    if args.resume_from is not None and args.action!="generate":
+        parser.error("--resume-from is only supported for generate")
     if args.resume and args.action!="benchmark":
         parser.error("--resume is only supported for benchmark")
     if args.action=="compare":
@@ -47,7 +50,7 @@ def main():
         result=run_baseline(prepare_clone(args.source),args.out)
         print(f"Baseline: {len(result['passed'])} passed, {len(result['skipped'])} expected platform skips")
         return 0
-    return 0 if run_live(args.source,args.out,args.tokens,args.seconds) else 2
+    return 0 if run_live(args.source,args.out,args.tokens,args.seconds,args.resume_from) else 2
 
 if __name__=="__main__":
     raise SystemExit(main())

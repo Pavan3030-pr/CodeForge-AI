@@ -121,3 +121,19 @@ Milestone 7 refinement: similarity profiles now distinguish high overlap, normal
 The verified passport now exposes an interactive requirement-to-test map, per-feature-test adversarial mutation matrix, and expandable package hashes. Missing or inconsistent trial inventories suppress the matrix instead of inferring results. The verification report shows explicit pending release checks and usage grouped by provider role, while the benchmark studio reports tokens and complete recorded cost per successful attempt with descriptive uncertainty. Quality reports adds a consolidated evidence dashboard. These views use existing verified server artifacts or clearly labeled imported records; they do not call a provider, authenticate imported JSON, or establish final submission approval.
 
 Milestone 8 final audit rejects incomplete/duplicate traceability mappings, suppresses mutation matrices when invalid or skipped feature observations are present, and resets the benchmark view when a generation manifest changes. Browser assertions cover reported token efficiency and missing cost data in addition to real API mutation evidence.
+
+## Live generation: interruption-safe CLI
+
+From the trusted backend host, configure the original explicit free model and key privately. Start a generation in a new output directory, for example:
+
+```sh
+python -m codeforge.competition generate --source work/live/click --out work/live/generation-01 --tokens 500000 --seconds 7200
+```
+
+The CLI prints stage progress and a final independently rechecked package count. Exit 0 requires all five packages to pass the evidence report; exit 2 indicates incomplete or invalid evidence. If free quota or a run budget interrupts generation, retain the directory. After the legitimate quota reset, with the same model and a new output path:
+
+```sh
+python -m codeforge.competition generate --source work/live/click --out work/live/generation-02 --resume-from work/live/generation-01 --tokens 500000 --seconds 7200
+```
+
+Resume revalidates the accepted package checkpoints and native baseline inventory, requires the same upstream novelty snapshot, and skips already accepted families. The prior directory is retained unchanged. Interrupted or rejected candidates are regenerated, not resumed mid-container. Fixture/draft checkpoints, differing model identity, overlapping output paths and unknown/nonzero reported cost are rejected. The inherited provider usage ledger is preserved in every new manifest; tokens_reported is the current window only. No automatic quota retries, account switching, paid fallback or guarantee of completing within a free quota window. If upstream HEAD changes, the previous accepted tasks require renewed novelty review rather than silently reusing stale evidence. The independent final reviewer, actual solver benchmark and human submission audit remain separate gates.

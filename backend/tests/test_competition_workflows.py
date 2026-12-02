@@ -291,7 +291,14 @@ def test_run_live_uses_authorized_provider(tmp_path,monkeypatch):
     provider=Generator()
     monkeypatch.setattr(ChatProvider,"from_env",lambda:provider)
     calls=[]
-    monkeypatch.setattr(f,"generate",lambda *args:(calls.append(args) or True))
+    from codeforge.competition import artifacts
+    def generate(*args,**kwargs):
+        calls.append(args)
+        kwargs["progress"]("requirements","running","Fixture")
+        assert kwargs["resume_from"] is None and kwargs["inherited_usage"]==[]
+        return True
+    monkeypatch.setattr(f,"generate",generate)
+    monkeypatch.setattr(artifacts,"report",lambda *args:{"verified":5,"fivePackageGate":True})
     assert f.run_live(tmp_path,tmp_path/"out",10000,60)
     assert calls[0]==(tmp_path,tmp_path/"out",provider,10000,60)
 
@@ -784,3 +791,102 @@ def test_candidate_attempt_tracks_specific_failure_stage_and_consumption(tmp_pat
     attempts=read_manifest(tmp_path/"out")["attempts"]
     assert len(attempts)==15
     assert all(a["phase"]=="tests" and a["category"]=="candidate_rejected" and a["tokens_reported"]==12 for a in attempts)
+
+@pytest.fixture
+def live_parent(tmp_path):
+    previous=tmp_path/"previous"
+    previous.mkdir()
+    manifest={"repository":REPOSITORY,"base_commit":COMMIT,"model":Generator.model,
+              "accepted":[{"task":"click-task-001"}],"provider_usage":[
+                  {"model":Generator.model,"cost_usd":0,"total_tokens":10}]}
+    def save():
+        (previous/"manifest.json").write_text(json.dumps(manifest))
+    save()
+    return previous,manifest,save
+
+@pytest.mark.parametrize("mode,reason",[
+    ("same","separate directories"),("nested","separate directories"),("ancestor","separate directories"),
+    ("fixture","Fixture or draft"),("draft","Fixture or draft"),("model","original explicit free"),
+    ("ledger","valid provider usage"),("empty","recorded model usage"),("row","unverified or nonzero"),
+    ("row_model","unverified or nonzero"),("unknown","unverified or nonzero"),("nonzero","unverified or nonzero"),
+])
+def test_live_parent_rejects_unsafe_recovery(tmp_path,live_parent,mode,reason):
+    previous,manifest,save=live_parent
+    out=tmp_path/"out"
+    if mode=="same": out=previous
+    elif mode=="nested": out=previous/"child"
+    elif mode=="ancestor": out=tmp_path
+    elif mode=="fixture": manifest["fixture_only"]=True
+    elif mode=="draft": manifest["draft_only"]=True
+    elif mode=="model": manifest["model"]="other"
+    elif mode=="ledger": manifest["provider_usage"]=None
+    elif mode=="empty": manifest["provider_usage"]=[]
+    elif mode=="row": manifest["provider_usage"]=[False]
+    elif mode=="row_model": manifest["provider_usage"][0]["model"]="other"
+    elif mode=="unknown": manifest["provider_usage"][0]["cost_usd"]=None
+    elif mode=="nonzero": manifest["provider_usage"][0]["cost_usd"]=.01
+    save()
+    with pytest.raises(ValueError,match=reason):
+        f.validate_live_parent(previous,out,Generator.model)
+
+@pytest.mark.parametrize("accepted",[[],[{"task":"click-task-001"}]])
+def test_live_parent_valid_checkpoint(tmp_path,live_parent,accepted):
+    previous,manifest,save=live_parent
+    manifest["accepted"]=accepted
+    if not accepted:
+        manifest["provider_usage"]=[]
+    save()
+    assert f.validate_live_parent(previous,tmp_path/"out",Generator.model)==manifest
+
+@pytest.mark.parametrize("complete,gate",[(True,False),(False,True),(True,True)])
+def test_live_resume_requires_independent_package_gate(tmp_path,monkeypatch,live_parent,complete,gate):
+    from codeforge.competition import artifacts
+    previous,manifest,_=live_parent
+    monkeypatch.setattr(ChatProvider,"from_env",lambda:Generator())
+    def generate(*args,**kwargs):
+        assert kwargs["resume_from"]==previous
+        assert kwargs["inherited_usage"]==manifest["provider_usage"]
+        return complete
+    monkeypatch.setattr(f,"generate",generate)
+    monkeypatch.setattr(artifacts,"report",lambda p:{"verified":5 if gate else 4,"fivePackageGate":gate})
+    assert f.run_live(tmp_path,tmp_path/"out",10000,60,previous)==(complete and gate)
+
+@pytest.mark.parametrize("tokens,seconds",[(999,60),(500001,60),(1000,59),(1000,7201)])
+def test_live_rejects_invalid_budget(tmp_path,monkeypatch,tokens,seconds):
+    monkeypatch.setattr(ChatProvider,"from_env",lambda:Generator())
+    with pytest.raises(ValueError,match="Invalid generation budget"):
+        f.run_live(tmp_path,tmp_path/"out",tokens,seconds)
+
+def test_live_never_overwrites_output(tmp_path,monkeypatch):
+    monkeypatch.setattr(ChatProvider,"from_env",lambda:Generator())
+    with pytest.raises(FileExistsError):
+        f.run_live(tmp_path,tmp_path,10000,60)
+
+def test_generation_preserves_inherited_usage_on_provider_stop(tmp_path,orchestration):
+    inherited=[{"model":Generator.model,"cost_usd":0,"total_tokens":10}]
+    class Broken(Generator):
+        usage=[]
+        def generate(self,*args):
+            self.usage.append({"model":self.model,"cost_usd":0,"total_tokens":2})
+            raise ProviderFailure("provider_rate_limit")
+    out=tmp_path/"out"
+    assert not f.generate(tmp_path,out,Broken(),inherited_usage=inherited)
+    assert read_manifest(out)["provider_usage"]==inherited+[{"model":Generator.model,"cost_usd":0,"total_tokens":2}]
+
+def test_cli_generation_resume(tmp_path,monkeypatch):
+    previous=tmp_path/"previous"
+    out=tmp_path/"new"
+    monkeypatch.setattr(sys,"argv",["codeforge","generate","--source",str(tmp_path),
+        "--out",str(out),"--resume-from",str(previous)])
+    def run(*args):
+        assert args[-1]==previous
+        return True
+    monkeypatch.setattr(cli,"run_live",run)
+    assert cli.main()==0
+
+def test_cli_generation_resume_rejects_other_action(tmp_path,monkeypatch):
+    monkeypatch.setattr(sys,"argv",["codeforge","baseline","--source",str(tmp_path),
+        "--out",str(tmp_path/"out"),"--resume-from",str(tmp_path/"previous")])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code==2

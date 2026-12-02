@@ -67,3 +67,7 @@ Candidate models (catalog checked 2026-12-02, not authenticated): qwen/qwen3-cod
 
 ### Phase 3 deployment handoff
 The gateway CI now includes release-bundle and preflight regression tests plus a manifest-verified archive artifact containing only committed deployment sources and the compiled frontend. Use the archive from the exact successful commit. A dedicated Linux execution host, real TLS hostname/certificate, operator authentication, persistent storage and free-provider account remain required for actual deployment. No server has been provisioned and no provider request is made by these checks.
+
+### Phase 4 — Resumable generation and final package checks
+
+The live CLI now supports `generate --resume-from <previous> --out <new>`, with same-model and zero-cost ledger checks, verified accepted-task recovery, and a separately recomputed five-package gate. See COMPETITION.md. This is engineering verification, not evidence that five genuine tasks have been generated. No credentials are required or used in CI.

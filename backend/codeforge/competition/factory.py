@@ -108,7 +108,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         iteration+=1
     raise ValueError("Harbor matrix failed after bounded repair")
 
-def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None,resume_from=None):
+def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None,resume_from=None,inherited_usage=None):
     progress=progress or (lambda *args: None)
     budget=Budget(tokens,seconds,checkpoint=checkpoint)
     budget.seconds()
@@ -138,7 +138,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
         progress("validation","running",f"Recovered {len(records)} verified task checkpoints")
     def save_manifest():
         write_json(out/"manifest.json",{"repository":REPOSITORY,"base_commit":COMMIT,"upstream_commit":upstream_sha,
-            "model":provider.model,"recovery":recovery,"tokens_reported":budget.used_tokens,"provider_usage":getattr(provider,"usage",[]),"accepted":records,"attempts":attempts,
+            "model":provider.model,"recovery":recovery,"tokens_reported":budget.used_tokens,"provider_usage":[*(inherited_usage or []),*getattr(provider,"usage",[])],"accepted":records,"attempts":attempts,
             "matrix_and_mutation_ready":len(records)==5,"submission_ready":False,
             "remaining_release_checks":["live-model evidence review","independent novelty review","official submission audit"]})
     save_manifest()
@@ -222,5 +222,45 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
     progress("export","running","Preparing persistent evidence")
     return len(records)==5
 
-def run_live(root,out,tokens,seconds):
-    return generate(root,out,ChatProvider.from_env(),tokens,seconds)
+def validate_live_parent(previous,out,model):
+    """Only resume a same-model live checkpoint; never modify the parent."""
+    from .artifacts import load_manifest, safe_child
+    parent=previous.resolve()
+    target=out.resolve()
+    if target==parent or parent in target.parents or target in parent.parents:
+        raise ValueError("Resume output and checkpoint must be separate directories")
+    # Reject symlinked manifest paths before opening the checkpoint.
+    safe_child(previous,"manifest.json")
+    manifest=load_manifest(previous)
+    if manifest.get("fixture_only") or manifest.get("draft_only"):
+        raise ValueError("Fixture or draft checkpoint cannot be resumed as live generation")
+    if manifest.get("model")!=model:
+        raise ValueError("Resume requires the original explicit free generation model")
+    usage=manifest.get("provider_usage")
+    if not isinstance(usage,list):
+        raise ValueError("Checkpoint has no valid provider usage ledger")
+    if manifest["accepted"] and not usage:
+        raise ValueError("Accepted live tasks require recorded model usage")
+    for row in usage:
+        if (not isinstance(row,dict) or row.get("model")!=model
+                or type(row.get("cost_usd")) not in (int,float) or row["cost_usd"]!=0):
+            raise ValueError("Checkpoint includes unverified or nonzero inference cost")
+    return manifest
+
+def run_live(root,out,tokens,seconds,resume_from=None):
+    from .artifacts import report
+    provider=ChatProvider.from_env()
+    if not 1000<=tokens<=500000 or not 60<=seconds<=7200:
+        raise ValueError("Invalid generation budget")
+    if out.exists():
+        raise FileExistsError("Use a new output directory for each generation")
+    inherited=[]
+    if resume_from is not None:
+        inherited=validate_live_parent(resume_from,out,provider.model)["provider_usage"]
+    def progress(stage,outcome,detail):
+        print(f"[{stage}] {outcome}: {detail}",flush=True)
+    complete=generate(root,out,provider,tokens,seconds,progress=progress,resume_from=resume_from,
+                      inherited_usage=inherited)
+    verification=report(out)
+    print(f'GENERATION_VERIFIED {verification["verified"]}/5; submission audit still required',flush=True)
+    return bool(complete and verification["fivePackageGate"])
