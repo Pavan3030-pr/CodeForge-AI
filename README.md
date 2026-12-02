@@ -47,3 +47,5 @@ The protected `/api/v1/metrics` endpoint and structured request/run logs support
 For protected HTTPS deployment, see the [production gateway guide](deploy/README.md).
 
 Production gateway CI emits a checksummed deployment archive for the exact revision; see [verified release and host preflight](deploy/README.md#verified-deployment-bundle-and-host-preflight). This does not provision a cloud server.
+
+For Apple Silicon or Docker Desktop network-policy errors, use the [dedicated local Harbor verification runner](deploy/README.md#macos-local-verification-separate-from-public-deployment). It preserves the original no-network policy and existing Docker projects.

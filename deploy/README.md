@@ -54,3 +54,18 @@ sudo -u codeforge env PATH=/opt/codeforge/current/backend/.venv/bin:/usr/local/b
 The preflight checks Linux, architecture, Python, CPU, memory, writable persistent state and available space, Git, Docker, Compose and Harbor version. It checks free-model configuration only if available in its environment, never calls an AI model, and emits no secrets. Credentials are not needed for the first host preflight. The authenticated readiness endpoint separately checks the environment of the running worker. Successful preflight does not replace actual Harbor smoke execution, host TLS validation, firewall and backup/restore verification.
 
 Do not use a serverless function or an ephemeral free web service as the Harbor worker. An existing dedicated Linux VM is preferred; cloud free-tier VM capacity, hardware architecture, billing terms and availability must be confirmed before provisioning. No host has been created by this CI change.
+
+## macOS local verification (separate from public deployment)
+
+Harbor 0.25.0 intentionally rejects Docker engines that cannot support its no-network policy; Docker Desktop on macOS may fail the nftables kernel probe even when ordinary Linux containers work. See https://github.com/harbor-framework/harbor/issues/2593 and the pinned Harbor network-policy matrix README. Do not modify installed Harbor, change task network_mode to public, or bypass its capability validation. A dedicated compatible Docker runtime such as OrbStack, or a separate Linux Docker host, is required if the current engine fails.
+
+On macOS with Python 3.12 and the locked backend environment already installed, set up OrbStack using its official installer (personal-use eligibility applies), then select the new empty context only for this invocation:
+
+```sh
+cd backend
+.venv/bin/python scripts/local_verify.py --context orbstack
+```
+
+The runner checks the selected daemon, Linux containers, CPU/memory, Compose, Harbor 0.25.0's own egress-control kernel probe, and the exact pinned offline container before starting the real Harbor smoke fixture. It does not change the global Docker context, stop existing projects, prune volumes, or transmit any AI credentials. It rejects active unrelated containers on an explicitly selected context. Each full attempt uses a fresh work/local-verification/run-* directory; previous failures are never overwritten. Send only the printed result and smoke.log if a run fails. Do not migrate unrelated Docker Desktop projects into the dedicated verification runtime. The probe is only a prerequisite; full NOP/Oracle, repeatability, mutation and solver fixtures must pass before claiming local execution success.
+
+Native Linux CI executes the runner's regression tests and its real host probes before the full Harbor fixture. macOS runtime compatibility must still be demonstrated on the actual laptop; neither native Linux CI nor the host probes alone establish a successful Mac run. Local verification is not public production deployment.

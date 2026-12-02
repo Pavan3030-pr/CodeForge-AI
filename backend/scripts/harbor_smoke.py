@@ -1,6 +1,7 @@
 """Real Harbor integration fixture, deliberately NOT a competition task."""
 import difflib
 import json
+import os
 from pathlib import Path
 from codeforge.budget import Budget
 from codeforge.contracts import Spec
@@ -8,8 +9,8 @@ from codeforge.competition.baseline import prepare_clone, run_baseline
 from codeforge.competition.factory import build_candidate
 from codeforge.competition.intelligence import index, symbols, retrieve, upstream_snapshot, review_candidate
 
-out=Path("competition-smoke")
-out.mkdir()
+out=Path(os.environ.get("CODEFORGE_SMOKE_OUT","competition-smoke"))
+out.mkdir(parents=True,exist_ok=False)
 source=prepare_clone(out/"click")
 baseline=run_baseline(source,out/"baseline")
 name="src/click/utils.py"
