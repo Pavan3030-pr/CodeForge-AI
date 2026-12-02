@@ -12,6 +12,7 @@ import release_bundle as bundle
 import purge_run
 import secure_backup
 import artifact_backup
+import verify_deployment
 import zipfile
 import subprocess
 import shutil
@@ -182,6 +183,11 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(report["localChecksPassed"])
             self.assertTrue(all(v=="not_verified" for v in report["externalChecks"].values()))
 
+    def test_deployment_origin_validation(self):
+        self.assertEqual(verify_deployment.endpoint("https://example.com"),("example.com",443,"https://example.com"))
+        for origin in ("http://example.com","https://user:pass@example.com","https://example.com/path","https://example.com?x=1","https://example.com/#secret"):
+            with self.assertRaises(ValueError): verify_deployment.endpoint(origin)
+
     def test_paths(self):
         for name in ("../secret", "/etc/passwd", "frontend/dist/../secret",
                      "frontend/dist/.env", "frontend/dist/a\\b", "backend/.env",
@@ -195,7 +201,7 @@ class ReleaseTests(unittest.TestCase):
             p = Path(tmp) / "release.zip"
             files = {name: b"fixture" for name in (
                 "backend/codeforge/api.py", "backend/requirements-harbor.lock",
-                "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py", "deploy/artifact_backup.py",
+                "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py", "deploy/artifact_backup.py", "deploy/verify_deployment.py",
                 "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example")}
             files["frontend/dist/index.html"] = b'<div data-prerendered="landing"></div>'
             m = {"schema": 1, "commit": "a"*40,

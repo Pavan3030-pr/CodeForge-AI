@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import verify_deployment
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -180,6 +181,10 @@ def main():
             assert get("/api/unknown",headers=basic)[0] == 404
             assert get("/.env",headers=basic)[0] == 403
             assert get("/",headers={**basic,"Host":"evil.example"})[0] == 421
+            if (build/"index.html").is_file():
+                result=verify_deployment.check(origin,"operator",password,context=tls)
+                assert result["gatewayVerified"] and result["modelCalls"]==0 and not result["providerConfigured"]
+                print("DEPLOYMENT_SMOKE_VERIFIED authenticated_https=true model_calls=0")
             print("PRODUCTION_LAUNCHER_VERIFIED loopback=true single_worker_lock=true fail_closed=true")
             print("PRODUCTION_GATEWAY_VERIFIED tls=true authentication=true private_api=true origin_enforced=true body_limit=true security_headers=true")
         finally:
