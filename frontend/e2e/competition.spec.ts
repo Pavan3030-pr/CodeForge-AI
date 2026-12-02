@@ -114,6 +114,8 @@ test("verified passport exposes interactive trace and observed mutation matrix",
  await page.evaluate(()=>{location.hash="#/inspector"});await page.getByRole("button",{name:"Verify passport"}).click();
  const matrix=page.getByRole("region",{name:"Mutation detection matrix"});
  await expect(matrix.getByRole("row")).toHaveCount(3);
+ await expect(matrix.getByText("Detected",{exact:true})).toHaveCount(4);
+ await expect(matrix.getByText("Test passed",{exact:true})).toHaveCount(2);
  await page.getByRole("button",{name:"R1",exact:true}).click();
  await expect(matrix.getByRole("row")).toHaveCount(2);
  await expect(matrix.getByText("test_a",{exact:true})).toBeVisible();

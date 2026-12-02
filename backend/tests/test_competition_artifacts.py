@@ -172,7 +172,11 @@ def verified_package(tmp_path,monkeypatch):
 def test_verified_package_contract_roundtrip(tmp_path,verified_package):
     record,package,candidate=verified_package
     assert a.verify_task(tmp_path,record)==package
-    assert a.passport(tmp_path,record["task"])["packageVerified"]
+    passport=a.passport(tmp_path,record["task"])
+    assert passport["packageVerified"]
+    assert passport["traceability"]==record["traceability"]
+    assert passport["nop"]["feature"]["failed"]==passport["oracle"]["feature"]["passed"]
+    assert all(m["trial"]["feature"]["failed"] and m["trial"]["feature"]["passed"] for m in passport["mutations"])
     view=a.evidence(tmp_path,"run")
     assert view["tasks"][0]["status"]=="accepted"
     import hashlib

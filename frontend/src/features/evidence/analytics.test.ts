@@ -15,6 +15,7 @@ describe("evidence analytics",()=>{
   expect(mutationMatrix({...p,traceability:p.traceability.slice(0,1)})).toBeNull();
   expect(traceMatrix({...p,traceability:[]}).requirements.every(r=>!r.verified)).toBe(true);
   expect(mutationMatrix({...p,mutations:[{killed:true,trial:feat(["a","b"],[])}]})).toBeNull();
+  expect(mutationMatrix({...p,mutations:[...p.mutations.slice(0,2),{killed:true,trial:feat(["a","b"],[])}]})).toBeNull();
  });
  it("uses all attempt consumption and avoids false zero cost",()=>{
   const row={model:"x",outcome:"pass",tokens:100,costUsd:0.02} as BenchmarkAttempt;

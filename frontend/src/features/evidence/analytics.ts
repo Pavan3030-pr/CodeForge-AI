@@ -20,13 +20,14 @@ export function traceMatrix(p:Passport){
  })};
 }
 export function mutationMatrix(p:Passport){
+ if(p.mutations.length!==3)return null;
  const ref=trialFeature(p.oracle),nop=trialFeature(p.nop);
  if(!ref||!nop||!ref.ids.length||ref.failed.length||nop.passed.length||nop.ids.length!==ref.ids.length||!ref.ids.every(t=>nop.ids.includes(t)))return null;
  const trace=traceMatrix(p);
  if(trace.tests.length!==ref.ids.length||!ref.ids.every(t=>trace.tests.includes(t))||trace.requirements.some(r=>!r.verified))return null;
  const variants=p.mutations.map((m,i)=>{
   const trial=trialFeature(m.trial);
-  if(!trial||trial.ids.length!==ref.ids.length||!ref.ids.every(t=>trial.ids.includes(t))||m.killed!==(trial.failed.length>0))return null;
+  if(!trial||trial.ids.length!==ref.ids.length||!ref.ids.every(t=>trial.ids.includes(t))||m.killed!==true||!trial.failed.length)return null;
   return {label:"Variant "+(i+1),failed:trial.failed,passed:trial.passed};
  });
  if(variants.some(v=>v===null))return null;
