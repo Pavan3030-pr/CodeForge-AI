@@ -307,3 +307,50 @@ def test_harbor_uses_fixed_host_isolation_overlay(tmp_path,monkeypatch):
     monkeypatch.setattr(h,"command",command)
     with pytest.raises(RuntimeError,match="invocation failed"):
         h.run_trial(task,"nop",out)
+
+@pytest.mark.parametrize("kind",["symlink","parent_link","hardlink","pipe","oversized","growing"])
+def test_trial_evidence_rejects_unsafe_file_reads(tmp_path,monkeypatch,kind):
+    path=tmp_path/"result.json"
+    outside=tmp_path/"outside"
+    outside.write_text("private")
+    if kind=="symlink":
+        path.symlink_to(outside)
+    elif kind=="parent_link":
+        folder=tmp_path/"real"
+        folder.mkdir()
+        (folder/"result.json").write_text("private")
+        (tmp_path/"alias").symlink_to(folder,target_is_directory=True)
+        path=tmp_path/"alias/result.json"
+    elif kind=="hardlink":
+        os.link(outside,path)
+    elif kind=="pipe":
+        os.mkfifo(path)
+    elif kind=="oversized":
+        monkeypatch.setattr(k,"MAX_EVIDENCE_BYTES",3)
+        path.write_text("1234")
+    else:
+        # A file can grow after fstat; bound the actual read as well.
+        path.write_text("1234")
+        monkeypatch.setattr(k,"MAX_EVIDENCE_BYTES",3)
+        real=os.fstat
+        def stale(fd):
+            info=real(fd)
+            return SimpleNamespace(st_mode=info.st_mode,st_nlink=info.st_nlink,st_size=0)
+        monkeypatch.setattr(k.os,"fstat",stale)
+    with pytest.raises(ValueError):
+        k.evidence_bytes(path)
+
+def test_harbor_rejects_linked_result_before_parse(tmp_path,monkeypatch):
+    task=tmp_path/"task"
+    task.mkdir()
+    out=tmp_path/"out"
+    private=tmp_path/"private"
+    private.write_text("private")
+    monkeypatch.setattr(h,"version",lambda n:b.HARBOR_VERSION)
+    monkeypatch.setattr(h,"cleanup_trial",lambda *args:None)
+    def command(*args,**kwargs):
+        (out/"result.json").symlink_to(private)
+        return subprocess.CompletedProcess([],0,"","")
+    monkeypatch.setattr(h,"command",command)
+    with pytest.raises(ValueError,match="Linked evidence"):
+        h.run_trial(task,"nop",out)

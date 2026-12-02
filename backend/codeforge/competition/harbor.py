@@ -5,7 +5,7 @@ import re
 from .process import cancellation_scope
 from pathlib import Path
 from .baseline import HARBOR_VERSION, command
-from .integrity import check_raw_trial
+from .integrity import check_raw_trial, evidence_bytes
 
 # Host-owned overlay, not derived from generated code or task metadata.
 # Harbor 0.25 supports --extra-docker-compose; main uses a separate no-network
@@ -68,7 +68,7 @@ def run_trial(task:Path, agent:str, out:Path, timeout=1000):
         raise RuntimeError("Harbor invocation failed; inspect cli.log")
     candidates=[]
     for path in out.rglob("result.json"):
-        data=json.loads(path.read_text())
+        data=json.loads(evidence_bytes(path))
         if "verifier_result" in data and "trial_name" in data:
             candidates.append((path,data))
     if len(candidates)!=1:

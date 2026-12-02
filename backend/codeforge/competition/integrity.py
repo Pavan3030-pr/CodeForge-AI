@@ -2,7 +2,26 @@
 import json
 import math
 import hashlib
+import os
+import stat
 from pathlib import Path
+
+MAX_EVIDENCE_BYTES=16*1024*1024
+
+def evidence_bytes(path):
+    """Read bounded regular files only; reject links, devices and blocking pipes."""
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError("Linked evidence path")
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
+        info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            raise ValueError("Evidence must be a private regular file")
+        if info.st_size>MAX_EVIDENCE_BYTES:
+            raise ValueError("Evidence exceeds size limit")
+        data=stream.read(MAX_EVIDENCE_BYTES+1)
+        if len(data)>MAX_EVIDENCE_BYTES:
+            raise ValueError("Evidence exceeds size limit")
+        return data
 
 def strings(values):
     if not isinstance(values,list) or not all(isinstance(x,str) and x for x in values) or len(set(values))!=len(values):
@@ -11,7 +30,7 @@ def strings(values):
 
 def inventory(task):
     def read(name):
-        return strings(json.loads((task/"tests"/name).read_text()))
+        return strings(json.loads(evidence_bytes(task/"tests"/name)))
     expected={"feature":read("fail_to_pass.json"),"regression":read("pass_to_pass.json"),
               "skipped":read("baseline_skipped.json")}
     if not expected["regression"] or len(expected["feature"])<2 or expected["regression"] & expected["skipped"]:
@@ -38,7 +57,7 @@ def validate_observation(observed, expected):
     return computed
 
 def file_digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(evidence_bytes(path)).hexdigest()
 
 def trial_digest(path):
     """Bind host-side evidence files; not a cryptographic attestation of hostile code."""
@@ -47,7 +66,7 @@ def trial_digest(path):
     return {key:file_digest(p) for key,p in paths.items()}
 
 def check_raw_trial(path,agent,task):
-    raw=json.loads(path.read_text())
+    raw=json.loads(evidence_bytes(path))
     if (raw.get("exception_info") or not raw.get("finished_at") or
         raw.get("agent_info",{}).get("name")!=agent or raw.get("config",{}).get("agent",{}).get("name")!=agent):
         raise ValueError("Harbor trial did not finish with expected agent")
@@ -55,10 +74,10 @@ def check_raw_trial(path,agent,task):
         raise ValueError("Unexpected Harbor task identity")
     from .baseline import read_marker
     verifier=path.parent/"verifier"
-    observed=read_marker((verifier/"test-stdout.txt").read_text(),"CODEFORGE_HARBOR ")
-    if observed!=json.loads((verifier/"codeforge-evidence.json").read_text()):
+    observed=read_marker(evidence_bytes(verifier/"test-stdout.txt").decode("utf-8"),"CODEFORGE_HARBOR ")
+    if observed!=json.loads(evidence_bytes(verifier/"codeforge-evidence.json")):
         raise ValueError("Verifier JSON disagrees with stdout")
     reward=validate_observation(observed,inventory(task))
-    if raw["verifier_result"]["rewards"]["reward"]!=reward or float((verifier/"reward.txt").read_text())!=reward:
+    if raw["verifier_result"]["rewards"]["reward"]!=reward or float(evidence_bytes(verifier/"reward.txt"))!=reward:
         raise ValueError("Harbor reward disagrees with verifier")
     return observed,trial_digest(path)
