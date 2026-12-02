@@ -281,3 +281,19 @@ test("landing hydrates the real example and preserves navigation without React e
   await expect(page.getByRole("button",{name:"Clear local workspace records"})).toBeDisabled();await page.getByLabel("Confirm clearing browser drafts and run receipt").check();await page.getByRole("button",{name:"Clear local workspace records"}).click();
   await expect(page.getByText("Local drafts and run receipt cleared from this workspace.")).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem("codeforge.last-run.v1"))).toBeNull();expect(await page.evaluate(()=>localStorage.getItem("codeforge.drafts.v1"))).toBe("[]");expect(requests).toBe(0);
  });
+
+ test("cold workbench entry resolves the route before rendering the application shell",async({page})=>{
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  let requested=false;
+  await page.route("**/assets/WorkbenchRoutes-*.js",async route=>{requested=true;await pending;await route.continue();});
+  await page.goto("/#/factory",{waitUntil:"domcontentloaded"});
+  try{
+   await expect.poll(()=>requested).toBe(true);
+   await expect(page.getByRole("status").filter({hasText:"Loading workspace…"})).toBeVisible();
+   await expect(page.locator("#landing-main")).toHaveCount(0);
+   await expect(page.locator("main[data-route=factory]")).toHaveCount(0);
+  }finally{release();}
+  await expect(page.getByRole("heading",{name:"Task factory",exact:true})).toBeVisible();
+  await expect(page.getByText("Loading workspace…",{exact:true})).toHaveCount(0);
+ });
