@@ -75,3 +75,42 @@ body{background:var(--paper);color:var(--ink)}
  .mockup-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.mockup-metrics article{display:block;padding:9px 7px}.mockup-metrics .metric-symbol{width:28px;height:28px;margin-bottom:8px}.mockup-metrics .metric-symbol svg{width:16px}.mockup-metrics article strong{font-size:22px}.mockup-metrics article span,.mockup-metrics article small{font-size:10px}
  .benchmark-visual,.submission-layout{grid-template-columns:1fr}.passport-overview>div{padding:9px 7px}.passport-overview strong{font-size:20px}.submission-visual,.submission-summary{padding:16px}
 }
+
+/* Finishing pass: approved artwork, depth through surface separation, legible evidence. */
+.hero-art{border-radius:0;overflow:visible;margin:0}
+.hero-art img{mask-image:linear-gradient(to right,transparent,#000 5%,#000 95%,transparent),linear-gradient(to bottom,transparent,#000 5%,#000 95%,transparent);mask-composite:intersect}
+.project-shell .panel{background:#f7efdf;border-color:#d7cbb3;box-shadow:0 3px 12px #45392108}
+.project-shell .sidebar{background:#ede3ce}
+.project-shell .content h1{color:#172c22}
+.project-shell .panel-header h2{font-weight:750;letter-spacing:-.035em}
+.family-chart-frame{display:grid;grid-template-columns:35px minmax(0,1fr);gap:8px;padding:24px 0 0}
+.family-axis{display:flex;flex-direction:column;justify-content:space-between;height:180px;font-size:10px;color:#4c5848;text-align:right}
+.family-chart{padding:0 2px 10px;min-width:0;gap:12px;align-items:start}
+.family-columns{height:180px;align-items:end;border-bottom:1px solid #aaad91;background:repeating-linear-gradient(to top,transparent 0,transparent calc(25% - 1px),#d7cbb3 calc(25% - 1px),#d7cbb3 25%)}
+.family-column{position:relative;display:flex;flex-direction:column;justify-content:flex-end;max-width:33px;min-width:24px;height:100%}
+.family-value{position:absolute;left:50%;transform:translateX(-50%);font-size:9px;line-height:12px;color:#384b39;font-weight:650;white-space:nowrap}
+.family-bar{display:block;flex:none;width:76%;margin:0 auto;box-shadow:inset 0 0 0 1px #263b331c}
+.family-chart-scroll{padding:4px 2px 0}
+.model-legend{padding-top:10px;border-top:1px solid var(--line)}
+.overall-row strong{background:#dce7cd;padding:5px 8px;border-radius:4px;white-space:nowrap}
+.passport-title{border-bottom:1px solid var(--line);padding-bottom:15px}
+.requirement-evidence{padding:16px 0 2px}
+.requirement-evidence h3{font-size:16px}
+.requirement-evidence ol{padding:0;margin:14px 0;list-style:none}
+.requirement-evidence li{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:start;gap:12px;padding:12px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.5}
+.requirement-id{background:#dce7cd;border:1px solid #c4d3b3;color:#19573e;text-align:center;font-size:12px;font-weight:750;padding:3px 4px;border-radius:4px}
+.passport-reward-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+.passport-reward-grid>div{padding:16px;border-radius:8px;border:1px solid var(--line)}
+.reward-baseline{background:#efdfbd;color:#795122}
+.reward-reference{background:#dce7cd;color:#19573e}
+.passport-reward-grid span,.passport-reward-grid small,.passport-reward-grid strong{display:block}
+.passport-reward-grid span,.passport-reward-grid small{font-size:12px;color:#4c5848}
+.passport-reward-grid strong{font-size:32px;line-height:1.15;margin:5px 0;font-weight:750;font-variant-numeric:tabular-nums}
+.passport-contract{padding:12px 0}
+.submission-art-row{display:grid;grid-template-columns:minmax(100px,124px) minmax(0,1fr);gap:18px;align-items:center}
+.package-art{display:block;width:100%;height:auto;mask-image:radial-gradient(ellipse at center,#000 55%,transparent 78%)}
+.submission-visual{background:#f3ebda}
+.submission-visual h3{margin-top:0;color:#19573e}
+.submission-checks li{line-height:1.5}
+.submission-checks li svg.lucide-circle-alert{color:#875b25}
+@media(max-width:780px){.family-chart-frame{padding-top:22px}.family-axis,.family-columns{height:150px}.submission-art-row{grid-template-columns:86px minmax(0,1fr);gap:12px}.passport-reward-grid>div{padding:12px}.passport-reward-grid strong{font-size:27px}}

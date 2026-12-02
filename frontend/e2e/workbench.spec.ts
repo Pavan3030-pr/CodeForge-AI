@@ -94,3 +94,25 @@ test("approved light product identity and actual evidence overview",async({page}
 });
 
  test("approved artwork loads and factory workflow is visible",async({page})=>{await page.goto("/");const art=page.getByRole("img",{name:"Source code, independent verification and packaged evaluation evidence"});await expect(art).toHaveAttribute("src","/approved-hero-hidpi.webp");await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>[el.naturalWidth,el.naturalHeight])).toEqual([808,562]);await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>{const box=el.getBoundingClientRect();return el.naturalWidth>=Math.ceil(box.width*Math.min(window.devicePixelRatio,2))&&el.naturalHeight>=Math.floor(box.height*Math.min(window.devicePixelRatio,2))-1;})).toBe(true);await page.goto("/#/factory");await expect(page.getByLabel("Generation workflow")).toBeVisible();await expect(page.getByLabel("Generation workflow").getByText("Configure",{exact:true})).toBeVisible();});
+
+test("approved submission artwork and honest package readiness",async({page})=>{
+ await load(page);await page.evaluate(()=>{location.hash="#/exports"});
+ await expect(page.getByRole("heading",{name:"Package readiness"})).toBeVisible();
+ await expect(page.getByText("1 of 5 target tasks client-gate eligible")).toBeVisible();
+ await expect(page.getByText("Independent release approval required")).toBeVisible();
+ const art=page.locator(".package-art");
+ await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>[el.naturalWidth,el.naturalHeight])).toEqual([248,266]);
+ await auditNewView(page);
+});
+test("family chart differentiates failure from missing attempts",async({page})=>{
+ const e={...fixture,tasks:[task,{...task,id:"t2",title:"Second family",family:"State transitions"}],benchmarks:[{taskId:"t1",model:"model-a",outcome:"pass",durationMs:1000,costUsd:null},{taskId:"t1",model:"model-b",outcome:"fail",durationMs:1000,costUsd:null},{taskId:"t2",model:"model-b",outcome:"error",durationMs:1000,costUsd:null}]};
+ await page.goto("/#/validation");await page.getByLabel("Import evidence JSON").setInputFiles({name:"family.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(e))});await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();
+ await page.evaluate(()=>{location.hash="#/benchmarks"});
+ await expect(page.getByRole("img",{name:"model-a · Business rules: 1/1 passed"})).toBeVisible();
+ await expect(page.getByRole("img",{name:"model-b · Business rules: 0/1 passed"})).toBeVisible();
+ await expect(page.getByRole("img",{name:"model-a · State transitions: no attempts"})).toBeVisible();
+ await expect(page.getByRole("img",{name:"model-b · State transitions: 0/1 passed"})).toBeVisible();
+ await page.getByLabel("Shared task IDs only").check();
+ await expect(page.getByRole("img",{name:"model-b · State transitions: no attempts"})).toBeVisible();
+ await auditNewView(page);
+});
