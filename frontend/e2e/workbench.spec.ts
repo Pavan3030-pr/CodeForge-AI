@@ -27,7 +27,20 @@ test("settings clear evidence and confirm health",async({page})=>{
  await load(page);await page.evaluate(()=>{location.hash="#/settings"});await page.route("**/api/v1/health",r=>r.fulfill({json:{status:"ok",mode:"competition",providerConfigured:true,adapter:"click-harbor-0.25.0"}}));await page.getByRole("button",{name:"Check connection"}).click();await expect(page.getByText(/Backend health confirmed/)).toBeVisible();await page.getByLabel("Confirm clearing loaded evidence").check();await page.getByRole("button",{name:"Clear evidence session"}).click();await page.evaluate(()=>{location.hash="#/validation"});await expect(page.getByRole("heading",{name:"No run evidence loaded"})).toBeVisible();
 });
 
-test("redesign screenshots",async({page},testInfo)=>{for(const route of ["","workspace","factory","validation"]){await page.goto("/#/"+route);await expect(page.getByRole("heading",{level:1})).toBeVisible();await page.screenshot({path:testInfo.outputPath((route||"landing")+".png"),fullPage:true});}});
+test("redesign screenshots",async({page},testInfo)=>{
+ test.setTimeout(120000);
+ const routes=["","workspace","repositories","factory","validation","inspector","benchmarks","diversity","reports","exports","settings"];
+ async function capture(prefix:string){for(const route of routes){
+  await page.goto("/#/"+route);
+  const main=route?page.locator(`main[data-route="${route}"]`):page.locator("#landing-main");
+  await expect(main.getByRole("heading",{level:1})).toBeVisible();
+  await page.evaluate(()=>document.fonts.ready);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),prefix+route+" viewport overflow").toBeTruthy();
+  await page.screenshot({path:testInfo.outputPath(prefix+(route||"landing")+".png"),fullPage:true});
+ }}
+ await capture("");
+ if(testInfo.project.name==="desktop"){await page.setViewportSize({width:820,height:1180});await capture("tablet-");}
+});
 
 test("project navigation reaches every workspace section",async({page},testInfo)=>{
  await page.goto("/#/workspace");
@@ -46,7 +59,7 @@ test("populated workspaces visual review",async({page},testInfo)=>{
  await load(page);
  for(const route of ["validation","inspector","benchmarks","diversity","reports","exports","workspace"]){
   await page.evaluate(r=>{location.hash="#/"+r},route);
-  await expect(page.getByRole("heading",{level:1})).toBeVisible();
+  await expect(page.locator(`main[data-route="${route}"]`).getByRole("heading",{level:1})).toBeVisible();
   await expect(page.locator(".source-bar").getByText("Imported JSON · unverified provenance",{exact:true})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath("fixture-"+route+".png"),fullPage:true});
  }
@@ -142,4 +155,20 @@ test("visible brand links expose the product name across responsive navigation",
  await visible.click();
  await expect(page.getByRole("heading",{name:/Build better\s*coding tasks\.\s*Proven by execution\./i})).toBeVisible();
  await expect(landingBrand).toBeVisible();
+});
+
+test("landing defers execution tools until requested",async({page})=>{
+ const loaded:string[]=[];
+ page.on("request",request=>{if(/\/assets\/WorkbenchRoutes-[^/]+\.js$/.test(new URL(request.url()).pathname))loaded.push(request.url())});
+ await page.goto("/");
+ await expect(page.getByRole("heading",{name:/Build better/})).toBeVisible();
+ expect(loaded).toHaveLength(0);
+ await page.getByRole("link",{name:"Start with a repository"}).click();
+ await expect(page.getByLabel("GitHub repository URL")).toBeVisible();
+ expect(loaded).toHaveLength(1);
+ await page.getByRole("link",{name:"CodeForge AI",exact:true}).click();
+ await expect(page.getByRole("heading",{name:/Build better/})).toBeVisible();
+ await page.getByRole("link",{name:"Start with a repository"}).click();
+ await expect(page.getByLabel("GitHub repository URL")).toBeVisible();
+ expect(loaded).toHaveLength(1);
 });

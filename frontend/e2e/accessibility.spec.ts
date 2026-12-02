@@ -4,7 +4,7 @@ test("WCAG A/AA automated accessibility sweep",async({page},testInfo)=>{
  test.setTimeout(120000);
  const findings:unknown[]=[];
  for(const route of ["","workspace","repositories","factory","validation","inspector","benchmarks","diversity","reports","exports","settings"]){
-  await page.goto("/#/"+route);await expect(page.getByRole("heading",{level:1})).toBeVisible();await page.evaluate(()=>document.fonts.ready);
+  await page.goto("/#/"+route);await expect((route?page.locator(`main[data-route="${route}"]`):page.locator("#landing-main")).getByRole("heading",{level:1})).toBeVisible();await page.evaluate(()=>document.fonts.ready);
   const result=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze();
   for(const v of result.violations)findings.push({route,id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))});
  }
@@ -15,6 +15,7 @@ test("WCAG A/AA automated accessibility sweep",async({page},testInfo)=>{
  await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();
  for(const route of ["validation","inspector","benchmarks","diversity","reports","exports","workspace"]){
   await page.evaluate(r=>{location.hash="#/"+r},route);
+  await expect(page.locator(`main[data-route="${route}"]`).getByRole("heading",{level:1})).toBeVisible();
   await expect(page.locator(".source-bar")).toBeVisible();
   await page.waitForFunction(r=>location.hash==="#/"+r,route);
   const result=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze();
