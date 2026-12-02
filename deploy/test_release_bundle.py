@@ -11,6 +11,8 @@ import host_preflight as host
 import release_bundle as bundle
 import purge_run
 import secure_backup
+import artifact_backup
+import zipfile
 import subprocess
 import shutil
 import sqlite3
@@ -98,6 +100,60 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError): secure_backup.restore(encrypted,root/"unsafe",identity)
             with self.assertRaises(ValueError): secure_backup.encrypt(source,root/"bad.age","invalid")
 
+    @unittest.skipUnless(shutil.which("age") and shutil.which("age-keygen"),"age CLI required")
+    def test_encrypted_artifact_backup_and_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            root=state/"competition-runs"
+            root.mkdir(mode=0o700)
+            run=root/("a"*32)
+            run.mkdir(mode=0o700)
+            (run/"manifest.json").write_text("private-evidence-fixture")
+            identity=state/"identity"
+            subprocess.run(["age-keygen","-o",str(identity)],check=True,capture_output=True)
+            identity.chmod(0o600)
+            recipient=subprocess.check_output(["age-keygen","-y",str(identity)],text=True).strip()
+            destination=state/"artifacts.age"
+            artifact_backup.encrypt(state,destination,recipient)
+            self.assertNotIn(b"private-evidence-fixture",destination.read_bytes())
+            restored=state/"restored"
+            artifact_backup.restore(destination,restored,identity)
+            self.assertEqual((restored/run.name/"manifest.json").read_text(),"private-evidence-fixture")
+            self.assertEqual((restored/run.name/"manifest.json").stat().st_mode&0o777,0o600)
+            with self.assertRaises(FileExistsError): artifact_backup.restore(destination,restored,identity)
+            with self.assertRaises(FileExistsError): artifact_backup.encrypt(state,destination,recipient)
+            corrupt=state/"corrupt.age"
+            corrupt.write_bytes(destination.read_bytes()[:-10])
+            corrupt.chmod(0o600)
+            with self.assertRaises(subprocess.CalledProcessError): artifact_backup.restore(corrupt,state/"bad",identity)
+            self.assertFalse((state/"bad").exists())
+            (run/"link").symlink_to(identity)
+            with self.assertRaises(ValueError): artifact_backup.encrypt(state,state/"unsafe.age",recipient)
+            self.assertFalse((state/"unsafe.age").exists())
+
+    def test_artifact_archive_rejects_traversal_duplicate_and_special(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for name in ("../escape","/absolute","a"*32+"/../escape","wrong/data"):
+                archive=root/"bad.zip"
+                with zipfile.ZipFile(archive,"w") as z:
+                    z.writestr(name,"bad")
+                target=root/"target"
+                target.mkdir(exist_ok=True)
+                with self.assertRaises(ValueError): artifact_backup.unpack(archive,target)
+                self.assertEqual(list(target.iterdir()),[])
+            archive=root/"bad.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                info=zipfile.ZipInfo("a"*32+"/link")
+                info.create_system=3
+                info.external_attr=0o120777<<16
+                z.writestr(info,"../outside")
+            with self.assertRaises(ValueError): artifact_backup.unpack(archive,target)
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("a"*32+"/large","12345")
+            with patch.object(artifact_backup,"MAX_BYTES",4):
+                with self.assertRaises(ValueError): artifact_backup.unpack(archive,target)
+
     def test_paths(self):
         for name in ("../secret", "/etc/passwd", "frontend/dist/../secret",
                      "frontend/dist/.env", "frontend/dist/a\\b", "backend/.env",
@@ -111,7 +167,7 @@ class ReleaseTests(unittest.TestCase):
             p = Path(tmp) / "release.zip"
             files = {name: b"fixture" for name in (
                 "backend/codeforge/api.py", "backend/requirements-harbor.lock",
-                "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py",
+                "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py", "deploy/artifact_backup.py",
                 "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example")}
             files["frontend/dist/index.html"] = b'<div data-prerendered="landing"></div>'
             m = {"schema": 1, "commit": "a"*40,
