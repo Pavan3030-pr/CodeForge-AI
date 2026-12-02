@@ -72,3 +72,42 @@ def test_body_replayed_once_and_nonpost_passthrough():
 def test_stalled_body_times_out():
     called,sent=invoke([(b"content-length",b"2")],[],timeout=0)
     assert not called and sent[0]["status"]==408
+
+def test_production_api_origin_auth_and_privacy(tmp_path,monkeypatch):
+    token="a"*32
+    origin="https://example.com"
+    monkeypatch.setenv("CODEFORGE_PUBLIC_ORIGIN",origin)
+    monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN",token)
+    auth=[("Authorization","Bearer "+token)]
+    with TestClient(create_app(tmp_path/"db"),base_url="http://localhost:8000") as c:
+        assert c.get("/api/v1/health",headers=auth).status_code==200
+        assert c.post("/api/v1/runs",json={},headers=auth).status_code==403
+        for value in ("null","",origin+"/","https://evil.example"):
+            assert c.get("/api/v1/health",headers=auth+[("Origin",value)]).status_code==403
+        assert c.get("/api/v1/health",headers=auth+[("Origin",origin),("Origin",origin)]).status_code==403
+        assert c.get("/api/v1/health",headers=auth+auth).status_code==401
+        assert c.get("/api/v1/health",headers={"Authorization":"Bearer "+"b"*32}).status_code==401
+        for path in ("/docs","/redoc","/openapi.json"):
+            assert c.get(path,headers=auth).status_code==404
+        r=c.post("/api/v1/runs",json={"private_field":"private_secret"},headers=auth+[("Origin",origin)])
+        assert r.status_code==422
+        assert "private_field" not in r.text and "private_secret" not in r.text
+        assert r.headers["cache-control"]=="no-store"
+        assert r.headers["x-frame-options"]=="DENY"
+        assert r.headers["referrer-policy"]=="no-referrer"
+        assert r.headers["permissions-policy"]=="camera=(), microphone=(), geolocation=()"
+        assert r.headers["cross-origin-resource-policy"]=="same-origin"
+        assert "access-control-allow-origin" not in r.headers
+        preflight=c.options("/api/v1/runs",headers={"Origin":"https://evil.example","Access-Control-Request-Method":"POST"})
+        assert preflight.status_code==403 and "access-control-allow-origin" not in preflight.headers
+        denied=c.get("/api/v1/runs")
+        assert denied.status_code==401 and denied.headers["cache-control"]=="no-store"
+
+def test_local_api_still_allows_local_origin_and_no_origin(tmp_path,monkeypatch):
+    monkeypatch.delenv("CODEFORGE_PUBLIC_ORIGIN",raising=False)
+    monkeypatch.delenv("CODEFORGE_OPERATOR_TOKEN",raising=False)
+    with TestClient(create_app(tmp_path/"db"),base_url="http://localhost:8000") as c:
+        assert c.get("/api/v1/health").status_code==200
+        assert c.get("/api/v1/health",headers={"Origin":"http://localhost:5173"}).status_code==200
+        assert c.post("/api/v1/runs",json={}).status_code==422
+        assert c.get("/docs").status_code==200

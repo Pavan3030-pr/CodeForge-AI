@@ -150,6 +150,8 @@ def main():
             assert headers["cache-control"] == "no-store"
             assert headers["x-content-type-options"] == "nosniff"
             assert headers["x-frame-options"] == "DENY"
+            assert headers["permissions-policy"] == "camera=(), microphone=(), geolocation=()"
+            assert headers["cross-origin-resource-policy"] == "same-origin"
             assert "frame-ancestors 'none'" in headers["content-security-policy"]
             assert "max-age=" in headers["strict-transport-security"]
             status, headers, body = get("/api/v1/health",headers=basic)

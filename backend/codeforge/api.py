@@ -8,6 +8,7 @@ import threading
 import uuid
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from fastapi.exceptions import RequestValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import RunConfig
 from .boundary import BodyLimit, allowed_origins
@@ -27,7 +28,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
     operator_token=os.getenv("CODEFORGE_OPERATOR_TOKEN","")
     if operator_token and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}",operator_token):
         raise ValueError("CODEFORGE_OPERATOR_TOKEN must be 32–256 URL-safe characters")
-    origins=allowed_origins(os.getenv("CODEFORGE_PUBLIC_ORIGIN",""),operator_token)
+    public_origin=os.getenv("CODEFORGE_PUBLIC_ORIGIN","")
+    origins=allowed_origins(public_origin,operator_token)
     path=Path(store_path or os.getenv("CODEFORGE_DB","data/runs.sqlite3"))
     store=Store(path)
     root=Path(artifact_root or path.parent/"competition-runs").resolve()
@@ -47,18 +49,30 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
                 store.cancel(state["runId"])
         pool.shutdown(wait=True,cancel_futures=False)
 
-    app=FastAPI(title="CodeForge API",version="0.3.0",lifespan=lifespan)
+    app=FastAPI(title="CodeForge API",version="0.3.0",lifespan=lifespan,
+                docs_url=None if public_origin else "/docs",
+                redoc_url=None if public_origin else "/redoc",
+                openapi_url=None if public_origin else "/openapi.json")
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request,exc):
+        # Pydantic errors include input values and user-controlled field names.
+        # Do not echo request bodies, secrets or arbitrary field names.
+        return JSONResponse({"detail":"Invalid request; check the documented request schema"},status_code=422)
     app.add_middleware(BodyLimit)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1"])
 
     @app.middleware("http")
     async def local_boundary(request:Request,call_next):
-        origin=request.headers.get("origin")
-        if origin and origin not in origins:
+        origin_headers=request.headers.getlist("origin")
+        if len(origin_headers)>1 or (origin_headers and origin_headers[0] not in origins):
             return JSONResponse({"detail":"Origin not permitted"},status_code=403)
-        if operator_token and not secrets.compare_digest(
-            request.headers.get("authorization","").encode("utf-8"),("Bearer "+operator_token).encode("utf-8")
-        ):
+        if public_origin and request.method=="POST" and not origin_headers:
+            return JSONResponse({"detail":"Production writes require the configured origin"},status_code=403)
+        auth_headers=request.headers.getlist("authorization")
+        if operator_token and (len(auth_headers)!=1 or not secrets.compare_digest(
+            auth_headers[0].encode("utf-8"),("Bearer "+operator_token).encode("utf-8")
+        )):
             return JSONResponse({"detail":"Operator authorization required"},status_code=401,
                                 headers={"WWW-Authenticate":"Bearer","Cache-Control":"no-store"})
         response=await call_next(request)
@@ -148,8 +162,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         try:
             engine=(competition_factory() if competition_factory else CompetitionService()) if selected=="competition" else (
                 pipeline_factory() if pipeline_factory else Pipeline(ChatProvider.from_env(),DockerSandbox()))
-        except (RuntimeError,ValueError) as exc:
-            raise HTTPException(503,str(exc)) from None
+        except (RuntimeError,ValueError):
+            raise HTTPException(503,"Backend provider configuration unavailable") from None
         if resume_from is not None:
             if not isinstance(engine,CompetitionService):
                 raise HTTPException(409,"Checkpoint recovery is unavailable for this adapter")

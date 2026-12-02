@@ -77,6 +77,10 @@ class RequestTelemetry:
                 headers["X-Request-ID"]=ident
                 headers["Cache-Control"]="no-store"
                 headers["X-Content-Type-Options"]="nosniff"
+                headers["X-Frame-Options"]="DENY"
+                headers["Referrer-Policy"]="no-referrer"
+                headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
+                headers["Cross-Origin-Resource-Policy"]="same-origin"
             await send(message)
         try:
             await self.app(scope,receive,observe)
