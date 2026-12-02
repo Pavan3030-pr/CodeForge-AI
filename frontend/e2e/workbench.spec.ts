@@ -248,3 +248,15 @@ test("landing hydrates the real example and preserves navigation without React e
   await page.route("**/api/v1/runs/cockpit-run",r=>r.fulfill({status:429,json:{}}));await monitor.getByRole("button",{name:"Refresh status"}).click();
   await expect(monitor.getByRole("alert")).toContainText("HTTP 429");await expect(monitor.getByText("1 / 6",{exact:true})).toBeVisible();await expect(page.getByRole("button",{name:"Fetch evidence"})).toBeEnabled();
  });
+
+ test("read-only evidence recovers from bounded backend contention",async({page})=>{
+  let reads=0;
+  await page.route("**/api/v1/runs/test-run/evidence",r=>{reads++;return reads===1?r.fulfill({status:429,headers:{"Retry-After":"2"},json:{detail:"Evidence verification busy"}}):r.fulfill({json:fixture});});
+  await page.goto("/#/validation");await page.getByLabel("Run ID").fill("test-run");await page.getByRole("button",{name:"Fetch",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible({timeout:10000});expect(reads).toBe(2);
+ });
+ test("generation is never retried automatically on 429",async({page})=>{
+  let posts=0;await page.route("**/api/v1/runs",r=>{posts++;return r.fulfill({status:429,headers:{"Retry-After":"2"},json:{detail:"Run queue is full"}});});
+  await page.goto("/#/factory");await page.getByLabel("Authorize this run and its provider budget").check();await page.getByRole("button",{name:"Start run"}).click();
+  await expect(page.getByRole("alert").filter({hasText:"HTTP 429"})).toBeVisible();expect(posts).toBe(1);
+ });

@@ -3,6 +3,8 @@ import {readFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
 test("real FastAPI serves five independently executed Harbor fixture packages",async({page})=>{
  test.skip(process.env.CODEFORGE_REAL_API!=="1","Requires the assembled five-package Harbor fixture and actual FastAPI");
+ // Both browser projects deliberately share the real API and its one-reader guard.
+ test.setTimeout(60000);
  const id="f".repeat(32);
  await page.goto("/#/factory");
  await page.getByRole("button",{name:"Check connection & history"}).click();
@@ -12,11 +14,11 @@ test("real FastAPI serves five independently executed Harbor fixture packages",a
  await page.getByRole("button",{name:"Refresh status"}).click();
  await expect(page.getByText("Backend status: completed",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Fetch evidence"}).click();
- await expect(page.getByText("Evidence received. Open Validation lab to inspect.")).toBeVisible();
+ await expect(page.getByText("Evidence received. Open Validation lab to inspect.")).toBeVisible({timeout:15000});
  await expect(page.getByText("Integration fixture only",{exact:true})).toBeVisible();
  await page.evaluate(()=>{location.hash="#/validation"});
  await page.getByRole("button",{name:"Verify packages"}).click();
- await expect(page.getByText("5/5",{exact:true})).toBeVisible();
+ await expect(page.getByText("5/5",{exact:true})).toBeVisible({timeout:15000});
  await expect(page.getByText("Fixture evidence only. Not for submission.")).toBeVisible();
  const d=page.waitForEvent("download");
  await page.getByRole("button",{name:"Download five-task Harbor ZIP"}).click();
@@ -26,7 +28,7 @@ test("real FastAPI serves five independently executed Harbor fixture packages",a
  expect(createHash("sha256").update(bytes).digest("hex")).toBe(expected.archive_sha256);
  await page.getByRole("button",{name:"Inspect",exact:true}).first().click();
  await page.getByRole("button",{name:"Verify passport"}).click();
- await expect(page.getByText("Package verified by backend · Harbor 0.25.0")).toBeVisible();
+ await expect(page.getByText("Package verified by backend · Harbor 0.25.0")).toBeVisible({timeout:15000});
  await expect(page.getByRole("heading",{name:"Requirement-to-test map",exact:true})).toBeVisible();
  const trace=page.getByRole("region",{name:"Requirement traceability map"});
  const matrix=page.getByRole("region",{name:"Mutation detection matrix"});

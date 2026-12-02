@@ -4,8 +4,21 @@ import {matchesCompetition,parseAudit,parsePassport,record,type Audit,type Passp
 import type {RunConfig} from "../features/pipeline/model";
 export type RunReceipt={runId:string};
 export type Health={status:"ok";mode:"competition"|"development";providerConfigured:boolean;adapter:string};
+// Only explicitly bounded, read-only evidence contention may be retried.
+// Never replay generation, cancellation, retry or resume POST requests.
+const evidenceRead=/^\/runs\/[^/]+\/(?:evidence|report|packages(?:\/[^/]+)?|tasks\/[^/]+\/passport)$/;
 async function response(path:string,init?:RequestInit,accept="application/json"){
- const res=await fetch("/api/v1"+path,{...init,credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Accept":accept,...(init?.body?{"Content-Type":"application/json"}:{})},signal:AbortSignal.timeout(15000)});
+ const signal=AbortSignal.timeout(15000);
+ const options:RequestInit={...init,credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Accept":accept,...(init?.body?{"Content-Type":"application/json"}:{})},signal};
+ let res=await fetch("/api/v1"+path,options);
+ for(let attempt=0;attempt<2&&res.status===429&&(!init?.method||init.method==="GET")&&evidenceRead.test(path);attempt++){
+  const retryAfter=res.headers.get("Retry-After");
+  if(retryAfter!=="2")break; // Backend evidence semaphore contract; do not retry other throttles.
+  if(res.body)await res.body.cancel();
+  await new Promise<void>(resolve=>setTimeout(resolve,2000));
+  signal.throwIfAborted();
+  res=await fetch("/api/v1"+path,options);
+ }
  if(!res.ok){let detail="";if(res.headers.get("content-type")?.includes("application/json")){try{const data=await res.json();if(record(data)&&typeof data.detail==="string")detail=" "+data.detail.slice(0,300);}catch{/* Preserve HTTP status. */}}const hint=res.status===401?" Authenticate through the private gateway.":res.status===403?" Check the configured HTTPS origin and access permissions.":res.status===429?" The backend is busy; retry manually after the current operation.":res.status===503?" Check backend readiness before retrying.":"";throw new Error("Backend returned HTTP "+res.status+"."+detail+hint);}
  return res;
 }
