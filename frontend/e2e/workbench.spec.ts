@@ -260,3 +260,11 @@ test("landing hydrates the real example and preserves navigation without React e
   await page.goto("/#/factory");await page.getByLabel("Authorize this run and its provider budget").check();await page.getByRole("button",{name:"Start run"}).click();
   await expect(page.getByRole("alert").filter({hasText:"HTTP 429"})).toBeVisible();expect(posts).toBe(1);
  });
+
+ test("source explorer does not retain a removed repository preview",async({page})=>{
+  await page.route("https://api.github.com/repos/acme/shop/commits/main",r=>r.fulfill({json:{sha:"a".repeat(40)}}));
+  await page.route("https://api.github.com/repos/acme/shop/git/trees/**",r=>r.fulfill({json:{tree:[{path:"private-preview.py",type:"blob",size:12}],truncated:false}}));
+  await page.goto("/#/repositories");await page.getByLabel("GitHub repository URL").fill("https://github.com/acme/shop");await page.getByRole("button",{name:"Save repository draft"}).click();
+  await page.getByRole("button",{name:"Inspect public source"}).click();await expect(page.getByRole("button",{name:"private-preview.py"})).toBeVisible();
+  await page.getByRole("button",{name:"Remove https://github.com/acme/shop at main"}).click();await expect(page.getByRole("button",{name:"private-preview.py"})).toHaveCount(0);await expect(page.getByText("Register a source above to inspect its files.")).toBeVisible();
+ });
