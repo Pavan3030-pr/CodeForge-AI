@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -48,6 +49,39 @@ def storage(path):
         return False
 
 
+def private_state(state):
+    try:
+        info=state.stat()
+        if state.is_symlink() or not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o700:
+            return False
+        root=state/"competition-runs"
+        if root.is_symlink():
+            return False
+        if root.exists():
+            info=root.stat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)!=0o700:
+                return False
+        for name in ("runs.sqlite3","runs.sqlite3-wal","runs.sqlite3-shm","runs.sqlite3-journal"):
+            path=state/name
+            if path.is_symlink():
+                return False
+            if path.exists():
+                info=path.stat()
+                if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_nlink!=1 or stat.S_IMODE(info.st_mode)&0o077:
+                    return False
+        return True
+    except OSError:
+        return False
+
+def security_preflight(state):
+    checks={"privateState":private_state(state),
+            "encryptedBackupTools":all(shutil.which(name) is not None for name in ("age","age-keygen"))}
+    return {"localChecksPassed":all(checks.values()),"checks":checks,
+            "externalChecks":{name:"not_verified" for name in (
+                "diskEncryption","firewallIngress","publicTls","dockerHostIsolation",
+                "offHostBackupRetention","externalPenetrationTest")},
+            "scope":"local prerequisites only; no production security certification"}
+
 def inspect(state):
     architecture = platform.machine()
     checks = {
@@ -71,6 +105,7 @@ def inspect(state):
         configured = False
     return {"hostReady": all(checks.values()), "checks": checks,
             "architecture": architecture, "providerConfigured": configured,
+            "security":security_preflight(state),
             "providerConnectivity": "not_checked",
             "scope": "host prerequisites only; ARM image compatibility and actual Harbor trials not verified"}
 
@@ -79,7 +114,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path, default=Path("/var/lib/codeforge"))
     parser.add_argument("--require-provider", action="store_true")
+    parser.add_argument("--require-security", action="store_true",help="Require local private-state and backup-tool checks; external controls remain unverified")
     args = parser.parse_args()
     report = inspect(args.state)
     print(json.dumps(report, indent=2))
-    raise SystemExit(0 if report["hostReady"] and (report["providerConfigured"] or not args.require_provider) else 1)
+    raise SystemExit(0 if report["hostReady"] and (report["providerConfigured"] or not args.require_provider) and (report["security"]["localChecksPassed"] or not args.require_security) else 1)

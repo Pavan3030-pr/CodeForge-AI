@@ -50,7 +50,10 @@ def pack(root,archive):
                 current=os.fstat(src.fileno())
                 if not stat.S_ISREG(current.st_mode) or current.st_nlink!=1:
                     raise ValueError("Artifact changed type")
-                with z.open(name,"w",force_zip64=True) as dst:
+                entry=zipfile.ZipInfo(name)
+                entry.create_system=3
+                entry.external_attr=(stat.S_IFREG|0o600|(current.st_mode&0o100))<<16
+                with z.open(entry,"w",force_zip64=True) as dst:
                     while chunk:=src.read(65536):
                         total+=len(chunk)
                         if total>MAX_BYTES:
@@ -77,6 +80,7 @@ def unpack(archive,root):
                     if total>MAX_BYTES:
                         raise ValueError("Restored data exceeds size limit")
                     dst.write(chunk)
+                os.fchmod(dst.fileno(),0o600|(mode&0o100))
 
 def encrypt(state,destination,recipient):
     if not re.fullmatch(r"age1[0-9a-z]{58}",recipient):

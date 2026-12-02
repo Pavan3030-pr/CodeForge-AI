@@ -109,6 +109,8 @@ class ReleaseTests(unittest.TestCase):
             run=root/("a"*32)
             run.mkdir(mode=0o700)
             (run/"manifest.json").write_text("private-evidence-fixture")
+            (run/"solve.sh").write_text("#!/bin/sh\ntrue\n")
+            (run/"solve.sh").chmod(0o700)
             identity=state/"identity"
             subprocess.run(["age-keygen","-o",str(identity)],check=True,capture_output=True)
             identity.chmod(0o600)
@@ -120,6 +122,7 @@ class ReleaseTests(unittest.TestCase):
             artifact_backup.restore(destination,restored,identity)
             self.assertEqual((restored/run.name/"manifest.json").read_text(),"private-evidence-fixture")
             self.assertEqual((restored/run.name/"manifest.json").stat().st_mode&0o777,0o600)
+            self.assertEqual((restored/run.name/"solve.sh").stat().st_mode&0o777,0o700)
             with self.assertRaises(FileExistsError): artifact_backup.restore(destination,restored,identity)
             with self.assertRaises(FileExistsError): artifact_backup.encrypt(state,destination,recipient)
             corrupt=state/"corrupt.age"
@@ -153,6 +156,31 @@ class ReleaseTests(unittest.TestCase):
                 z.writestr("a"*32+"/large","12345")
             with patch.object(artifact_backup,"MAX_BYTES",4):
                 with self.assertRaises(ValueError): artifact_backup.unpack(archive,target)
+
+    def test_security_preflight_refuses_unsafe_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.assertTrue(host.private_state(root))
+            db=root/"runs.sqlite3"
+            db.touch(mode=0o600)
+            db.chmod(0o600)
+            self.assertTrue(host.private_state(root))
+            db.chmod(0o644)
+            self.assertFalse(host.private_state(root))
+            db.chmod(0o600)
+            os.link(db,root/"linked")
+            self.assertFalse(host.private_state(root))
+            (root/"linked").unlink()
+            (root/"competition-runs").symlink_to(root,target_is_directory=True)
+            self.assertFalse(host.private_state(root))
+            (root/"competition-runs").unlink()
+            root.chmod(0o755)
+            self.assertFalse(host.private_state(root))
+            root.chmod(0o700)
+            with patch.object(host.shutil,"which",return_value="/usr/bin/age"):
+                report=host.security_preflight(root)
+            self.assertTrue(report["localChecksPassed"])
+            self.assertTrue(all(v=="not_verified" for v in report["externalChecks"].values()))
 
     def test_paths(self):
         for name in ("../secret", "/etc/passwd", "frontend/dist/../secret",
