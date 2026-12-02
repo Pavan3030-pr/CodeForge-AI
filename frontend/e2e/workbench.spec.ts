@@ -172,3 +172,27 @@ test("landing defers execution tools until requested",async({page})=>{
  await expect(page.getByLabel("GitHub repository URL")).toBeVisible();
  expect(loaded).toHaveLength(1);
 });
+
+ test("tablet drawer exposes every workspace section without scrolling tabs",async({page},testInfo)=>{
+ test.skip(testInfo.project.name!=="desktop","Tablet coverage runs once on Chromium");
+ await page.setViewportSize({width:820,height:1180});
+ await page.goto("/#/workspace");
+ const menu=page.getByRole("button",{name:"Open menu"});
+ const nav=page.getByRole("navigation",{name:"Workspace navigation"});
+ await expect(menu).toBeVisible();
+ await expect(nav).toBeHidden();
+ const links=[["Repositories","repositories"],["Task factory","factory"],["Validation lab","validation"],["Task inspector","inspector"],["Benchmarks","benchmarks"],["Diversity","diversity"],["Quality reports","reports"],["Submission","exports"],["Settings","settings"],["Overview","workspace"]] as const;
+ for(const [label,route] of links){
+  await menu.click();
+  await expect(nav.getByRole("link")).toHaveCount(10);
+  await nav.getByRole("link",{name:label,exact:true}).click();
+  await expect(page.locator(`main[data-route="${route}"]`).getByRole("heading",{level:1})).toBeVisible();
+  await expect(nav).toBeHidden();
+  await expect(menu).toHaveAttribute("aria-expanded","false");
+ }
+ await menu.click();await expect(page.getByRole("button",{name:"Close menu"})).toHaveAttribute("aria-expanded","true");
+ await expect(nav.getByRole("link",{name:"Overview",exact:true})).toHaveAttribute("aria-current","page");
+ await auditNewView(page);
+ await page.keyboard.press("Escape");await expect(nav).toBeHidden();await expect(menu).toBeVisible();
+ await auditNewView(page);
+ });
