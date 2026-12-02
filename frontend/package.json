@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && vite build --ssr src/entry-landing.tsx --outDir .prerender --emptyOutDir && node scripts/prerender-landing.mjs",
     "test": "vitest run src",
     "preview": "vite preview",
     "test:e2e": "playwright test",

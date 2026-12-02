@@ -196,3 +196,44 @@ test("landing defers execution tools until requested",async({page})=>{
  await page.keyboard.press("Escape");await expect(nav).toBeHidden();await expect(menu).toBeVisible();
  await auditNewView(page);
  });
+
+test("build-time landing renders before JavaScript and deep links suppress stale landing",async({page,browser},testInfo)=>{
+ const response=await page.request.get("/");
+ expect(response.ok()).toBeTruthy();
+ const html=await response.text();
+ expect(html).toContain('data-prerendered="landing"');
+ expect(html).toContain('id="landing-main"');
+ expect(html).toMatch(/rel="preload" as="font" type="font\/woff2" crossorigin href="\/assets\/manrope-latin-wght-normal-/);
+ const context=await browser.newContext({baseURL:String(testInfo.project.use.baseURL??"http://127.0.0.1:4173"),javaScriptEnabled:false,viewport:page.viewportSize()??{width:1280,height:720}});
+ try{
+  const staticPage=await context.newPage();
+  await staticPage.goto("/");
+  await expect(staticPage.getByRole("heading",{name:/Build better\s*coding tasks\.\s*Proven by execution\./i})).toBeVisible();
+  const artwork=staticPage.getByRole("img",{name:"Bonsai on limestone architectural plinths against a luminous circular halo"});
+  await expect(artwork).toBeVisible();
+  await expect(artwork).toHaveJSProperty("naturalWidth",1032);
+  await staticPage.goto("/#/workspace");
+  await expect(staticPage.locator("#landing-main")).toBeHidden();
+  await staticPage.goto("/#workspace");
+  await expect(staticPage.locator("#landing-main")).toBeHidden();
+  await staticPage.goto("/#/");
+  await expect(staticPage.locator("#landing-main")).toBeVisible();
+ }finally{await context.close()}
+});
+test("landing hydrates the real example and preserves navigation without React errors",async({page})=>{
+ const errors:string[]=[];
+ page.on("pageerror",error=>errors.push(error.message));
+ page.on("console",message=>{if(message.type()==="error"&&/hydration|Minified React error|server rendered/i.test(message.text()))errors.push(message.text())});
+ await page.goto("/");
+ await page.getByRole("button",{name:"Reference patch",exact:true}).click();
+ await expect(page.getByText("if require_timezone and value.utcoffset() is None:",{exact:false})).toBeVisible();
+ await page.getByRole("button",{name:"Independent tests",exact:true}).click();
+ await expect(page.getByText("def test_naive_datetime_is_rejected():",{exact:false})).toBeVisible();
+ await page.getByRole("link",{name:"Start with a repository"}).click();
+ await expect(page.getByLabel("GitHub repository URL")).toBeVisible();
+ await expect(page.locator("#landing-main")).toHaveCount(0);
+ await page.getByRole("link",{name:"CodeForge AI",exact:true}).click();
+ await expect(page.getByRole("heading",{name:/Build better/})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Requirements",exact:true})).toHaveAttribute("aria-pressed","true");
+ expect(errors).toEqual([]);
+});

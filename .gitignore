@@ -17,3 +17,5 @@ data/
 
 work/
 backend/competition-smoke/
+
+.prerender/

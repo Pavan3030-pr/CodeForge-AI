@@ -15,9 +15,9 @@ class WorkbenchLoadBoundary extends Component<{children:ReactNode},{failed:boole
  static getDerivedStateFromError(){return {failed:true}}
  render(){return this.state.failed?<section className="panel" role="alert"><h2>Workspace could not be loaded</h2><p>Check your connection and reload. Imported evidence is held in memory and will need to be imported again; saved repository drafts remain on this device.</p><button className="button secondary" onClick={()=>location.reload()}>Reload application</button></section>:this.props.children}
 }
-export function App(){
- const [route,setRoute]=useState<Route>(()=>readRoute(location.hash));const [drafts,setDrafts]=useState(()=>{try{return loadDrafts(localStorage)}catch{return []}});const [menu,setMenu]=useState(false);const [error,setError]=useState("");const [evidence,setEvidence]=useState<Evidence|null>(null);const [source,setSource]=useState("");const [selected,setSelected]=useState("");
- useEffect(()=>{const update=()=>{setRoute(readRoute(location.hash));setMenu(false);window.scrollTo(0,0)};window.addEventListener("hashchange",update);return()=>window.removeEventListener("hashchange",update)},[]);
+export function App({initialRoute}:{initialRoute:Route}){
+ const [route,setRoute]=useState<Route>(initialRoute);const [drafts,setDrafts]=useState(()=>{try{return loadDrafts(localStorage)}catch{return []}});const [menu,setMenu]=useState(false);const [error,setError]=useState("");const [evidence,setEvidence]=useState<Evidence|null>(null);const [source,setSource]=useState("");const [selected,setSelected]=useState("");
+ useEffect(()=>{const update=()=>{setRoute(readRoute(location.hash));setMenu(false);window.scrollTo(0,0)};window.addEventListener("hashchange",update);if(readRoute(location.hash)!==initialRoute)update();return()=>window.removeEventListener("hashchange",update)},[initialRoute]);
  useEffect(()=>{if(!menu)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setMenu(false)};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close)},[menu]);
  function change(d:Draft[]){setDrafts(d);try{saveDrafts(localStorage,d);setError("")}catch{setError("Browser storage unavailable. Changes will be lost on refresh.")}}
  function receive(e:Evidence,s:"file"|"api"){setEvidence(e);setSource(s==="file"?"Imported JSON · unverified provenance":"API response · reported evidence");setSelected(e.tasks[0]?.id??"");}
