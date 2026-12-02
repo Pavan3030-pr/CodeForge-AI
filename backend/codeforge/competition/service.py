@@ -1,7 +1,7 @@
 """Persistent API adapter for the competition factory."""
 from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, TAG
-from .factory import generate, FAMILIES
+from .factory import generate, FAMILIES, validate_live_parent
 from .artifacts import evidence, report
 from ..provider import ChatProvider
 from ..budget import RunCancelled
@@ -21,9 +21,14 @@ class CompetitionService:
         validate_config(config)
         root.mkdir(parents=True,exist_ok=False)
         out=root/"output"
+        live=isinstance(self.provider,ChatProvider)
+        inherited=[]
+        if live and self.resume_from is not None:
+            inherited=validate_live_parent(self.resume_from,out,self.provider.model)["provider_usage"]
         with cancellation_scope(checkpoint):
             complete=generate(root/"click",out,self.provider,config.maxTokens,config.maxSeconds,
-                              progress=stage,checkpoint=checkpoint,resume_from=self.resume_from)
+                              progress=stage,checkpoint=checkpoint,resume_from=self.resume_from,
+                              inherited_usage=inherited,durable_usage=live)
         checkpoint()
         if not (out/"manifest.json").is_file():
             raise RuntimeError("No competition evidence produced")

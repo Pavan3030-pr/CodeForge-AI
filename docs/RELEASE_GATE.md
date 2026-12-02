@@ -75,3 +75,7 @@ The live CLI now supports `generate --resume-from <previous> --out <new>`, with 
 ### Phase 4 follow-up — durable live CLI usage journal
 
 Live CLI generation now persists request intent and provider-reported usage at individual inference boundaries. A new output's journal is atomically replaced and fsynced; ambiguous in-flight requests block automatic resume, and a clean journal can supply usage newer than the last candidate checkpoint. Final live export rejects a mismatched versioned journal. This does not authenticate provider data or eliminate the need to check provider account activity. Existing unjournaled runs retain their legacy limitations. API generation, reviewer and solver usage are not covered by this new CLI journal.
+
+### Phase 5 — competition inference boundaries
+
+Production API generation/resume, independent release review and individual solver attempts now share the durable provider journal. Solver ledgers exclude prior calls made through the same provider object. Unresolved usage and quota/auth/cost failures stop a live benchmark instead of continuing its schedule. The final live evidence gate and benchmark checkpoint reader reconcile versioned journals with committed reports. No external model requests are made by the regression tests. The optional policy experiment and development adapter remain outside this protection.

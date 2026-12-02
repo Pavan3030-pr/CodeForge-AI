@@ -22,6 +22,7 @@ from .baseline import COMMIT, REPOSITORY, verify_clone
 from .intelligence import index, retrieve, render
 from .packaging import validate_patch
 from .harbor import run_trial
+from .usage_journal import journal_live, JournaledProvider, VERSION, verify_committed_usage
 
 def write_json(path, value):
     tmp=path.with_suffix(".tmp")
@@ -97,6 +98,7 @@ class InvalidSolution(Exception):
 
 def evaluate_one(root, task, provider, model_id, out, segments, tokens, seconds, repetition, fixture=False):
     out.mkdir(parents=True)
+    provider=journal_live(provider,out)
     budget=Budget(tokens,seconds)
     start=time.monotonic()
     usage_start=len(getattr(provider,"usage",[]))
@@ -148,6 +150,10 @@ def evaluate_one(root, task, provider, model_id, out, segments, tokens, seconds,
         rec["category"]="infrastructure_error"
     usage=getattr(provider,"usage",[])[usage_start:]
     rec["usage"]=usage
+    if isinstance(provider,JournaledProvider):
+        rec["usage_journal_version"]=VERSION
+        if provider.pending:
+            rec.update(outcome="error",category="provider_usage_unresolved",reward=None)
     rec["tokens"]=budget.used_tokens
     if usage and all(x.get("cost_usd") is not None for x in usage):
         rec["costUsd"]=sum(x["cost_usd"] for x in usage)
@@ -289,6 +295,7 @@ def _benchmark_schedule(root,run,out,models,tasks,accepted,tokens,seconds,repeti
                 !=(task.name,ident,provider.model,repetition,fixture,header["budget_per_attempt"])
                 or read_json(safe_child(folder,"result.json"))!=row):
                 raise ValueError("Benchmark checkpoint attempt mismatch")
+            verify_committed_usage(folder,row["providerModel"],row.get("usage"),row.get("usage_journal_version"))
         # Never automatically replay a possibly charged call. An attempt folder
         # not committed to the summary requires operator investigation.
         for task,ident,provider,repetition in plan[len(rows):]:
@@ -301,6 +308,9 @@ def _benchmark_schedule(root,run,out,models,tasks,accepted,tokens,seconds,repeti
         rows.append(evaluate_one(root,task,provider,ident,
             out/task.name/ident/str(repetition),segments,tokens,seconds,repetition,fixture))
         save()
+        if rows[-1].get("usage_journal_version")==VERSION and rows[-1]["category"] in {
+            "provider_usage_unresolved","provider_cost_unverified","provider_auth","provider_rate_limit","provider_quota","provider_transport"}:
+            break
     return rows
 
 def compare_generation(run):

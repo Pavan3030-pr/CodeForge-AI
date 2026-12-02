@@ -1,7 +1,7 @@
 """Durable, local-only usage checkpoint for live CLI generation."""
 import json
 import os
-from ..provider import ProviderFailure
+from ..provider import ProviderFailure, ChatProvider
 from ..budget import BudgetExceeded, RunCancelled
 
 JOURNAL = "provider-usage.json"
@@ -28,11 +28,15 @@ class JournaledProvider:
     def __init__(self, provider, out, inherited):
         self.provider = provider
         self.model = provider.model
-        self.usage = provider.usage
+        self.offset = len(provider.usage)
         self.inherited = list(inherited)
         self.path = out / JOURNAL
         self.pending = False
         self.persist(False)
+
+    @property
+    def usage(self):
+        return self.provider.usage[self.offset:]
 
     def persist(self, pending):
         self.pending = True
@@ -81,3 +85,15 @@ def recover_usage(run, manifest):
     if not isinstance(saved, list) or not isinstance(actual, list) or actual[:len(saved)] != saved:
         raise ArtifactError("Usage journal contradicts manifest")
     return actual
+
+def journal_live(provider, out):
+    """Production providers are journaled; deterministic test adapters stay isolated."""
+    return JournaledProvider(provider, out, []) if isinstance(provider, ChatProvider) else provider
+
+
+def verify_committed_usage(run, model, usage, version):
+    from .artifacts import ArtifactError
+    actual = recover_usage(run, {"model": model, "provider_usage": usage,
+                                "usage_journal_version": version})
+    if actual != usage:
+        raise ArtifactError("Usage journal is not fully committed")

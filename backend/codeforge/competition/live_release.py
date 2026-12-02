@@ -2,7 +2,7 @@
 import hashlib
 from .artifacts import ArtifactError, archive, check_trial, load_manifest, read_json, report, safe_child
 from .baseline import COMMIT
-from .usage_journal import recover_usage, JOURNAL
+from .usage_journal import recover_usage, JOURNAL, verify_committed_usage
 from .evaluation import classify_trial, package_hashes, summarize, calibrate
 
 def require(condition, message):
@@ -27,6 +27,7 @@ def verify_live_evidence(run, review_dir, benchmark_dir):
     reviewer=review.get("reviewer")
     require(isinstance(reviewer,str) and bool(reviewer.strip()) and reviewer.strip().casefold()!=manifest["model"].strip().casefold()
             and review.get("generator")==manifest["model"],"Independent reviewer identity mismatch")
+    verify_committed_usage(review_dir,reviewer,review.get("provider_usage"),review.get("usage_journal_version"))
     reviews=review.get("reviews",[])
     require(review.get("independent_screen_passed") is True and review.get("expected_tasks")==5 and len(reviews)==5
             and {r["task"] for r in reviews}==set(packages),"Incomplete independent review")
@@ -53,6 +54,7 @@ def verify_live_evidence(run, review_dir, benchmark_dir):
                 "Invalid benchmark attempt provenance or outcome")
         folder=safe_child(benchmark_dir,f'{row["taskId"]}/{row["model"]}/{row["repetition"]}')
         require(read_json(safe_child(folder,"result.json"))==row,"Benchmark attempt record mismatch")
+        verify_committed_usage(folder,row["providerModel"],row.get("usage"),row.get("usage_journal_version"))
         if row["category"]=="invalid_solution":
             require(row["outcome"]=="fail" and row["reward"] is None and "trial" not in row,"Invalid solution cannot claim Harbor reward")
             continue

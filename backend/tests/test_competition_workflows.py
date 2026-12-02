@@ -1016,3 +1016,108 @@ def test_live_release_requires_committed_usage_journal(tmp_path,monkeypatch,live
             release.verify_live_evidence(run,review_dir,benchmark_dir)
     else:
         assert release.verify_live_evidence(run,review_dir,benchmark_dir)["liveEvidenceGate"]
+
+def real_test_provider(model="test/model:free"):
+    return ChatProvider("https://openrouter.ai/api/v1/chat/completions","fixture-key",model)
+
+@pytest.mark.parametrize("resume",[False,True])
+def test_api_live_service_passes_durable_usage(tmp_path,monkeypatch,resume):
+    provider=real_test_provider()
+    svc=s.CompetitionService(provider)
+    inherited=[{"model":provider.model,"cost_usd":0,"total_tokens":4}]
+    if resume:
+        svc.resume_from=tmp_path/"previous"
+        monkeypatch.setattr(s,"validate_live_parent",lambda *a:{"provider_usage":inherited})
+    def generate(root,out,p,*args,**kwargs):
+        assert p is provider and kwargs["durable_usage"] is True
+        assert kwargs["inherited_usage"]==(inherited if resume else [])
+        out.mkdir()
+        (out/"manifest.json").write_text("{}")
+        return True
+    monkeypatch.setattr(s,"generate",generate)
+    monkeypatch.setattr(s,"evidence",lambda *a:{})
+    monkeypatch.setattr(s,"report",lambda *a:{"fivePackageGate":True,"verified":5})
+    conf=config(repository=REPOSITORY,ref=COMMIT,count=5,families=list(f.FAMILIES))
+    assert svc.execute(conf,"id",lambda *a:None,lambda:None,tmp_path/"run")[0]
+
+@pytest.mark.parametrize("pending",[False,True])
+def test_solver_live_usage_isolated_and_durable(tmp_path,monkeypatch,pending):
+    from codeforge.competition.usage_journal import JOURNAL
+    provider=real_test_provider()
+    row={"model":provider.model,"cost_usd":0,"total_tokens":4}
+    provider.usage.append(dict(row))
+    task=tmp_path/"task"
+    task.mkdir()
+    (task/"instruction.md").write_text("New feature")
+    out=tmp_path/"out"
+    def generate(role,prompt,budget):
+        assert json.loads((out/JOURNAL).read_text())["pending"] is True
+        if pending: raise ProviderFailure("provider_transport")
+        provider.usage.append(dict(row))
+        budget.charge(4)
+        return {"patch":None}
+    monkeypatch.setattr(provider,"generate",generate)
+    result=e.evaluate_one(tmp_path,task,provider,"a",out,[],10000,60,1)
+    state=json.loads((out/JOURNAL).read_text())
+    assert state["pending"] is pending and state["usage"]==([] if pending else [row])
+    assert result["usage"]==state["usage"] and result["usage_journal_version"]==1
+    assert result["category"]==("provider_usage_unresolved" if pending else "invalid_solution")
+
+def test_live_reviewer_journals_usage(tmp_path,monkeypatch):
+    from codeforge.competition import release_review as review
+    from codeforge.competition.usage_journal import JOURNAL
+    provider=real_test_provider()
+    run=tmp_path/"run"
+    run.mkdir()
+    records=[dict(spec_for(k).model_dump(),task=f"click-task-{i:03d}",sha256={})
+        for i,k in enumerate(f.FAMILIES,1)]
+    manifest={"model":"generator","accepted":records}
+    (run/"manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(review,"verify_clone",lambda p:p)
+    monkeypatch.setattr(review,"load_manifest",lambda p:manifest)
+    monkeypatch.setattr(review,"report",lambda p:{"fivePackageGate":True})
+    monkeypatch.setattr(review,"upstream_snapshot",lambda *a:"b"*40)
+    monkeypatch.setattr(review,"index",lambda *a:[])
+    monkeypatch.setattr(review,"verify_task",lambda *a:None)
+    def generate(role,prompt,budget):
+        provider.usage.append({"model":provider.model,"cost_usd":0,"total_tokens":4})
+        budget.charge(4)
+        return {"verdict":"novel"}
+    monkeypatch.setattr(provider,"generate",generate)
+    monkeypatch.setattr(review,"review_candidate",lambda p,b,*a:p.generate("review","prompt",b))
+    out=tmp_path/"audit"
+    result=review.audit_release(tmp_path,run,out,provider,tokens=10000)
+    assert result["independent_screen_passed"] and result["usage_journal_version"]==1
+    assert len(result["provider_usage"])==5
+    state=json.loads((out/JOURNAL).read_text())
+    assert state["usage"]==result["provider_usage"] and state["pending"] is False
+
+def test_committed_usage_rejects_stale_journal(tmp_path):
+    from codeforge.competition.usage_journal import durable_write, JOURNAL, verify_committed_usage
+    from codeforge.competition.artifacts import ArtifactError
+    row={"model":"model","cost_usd":0,"total_tokens":4}
+    durable_write(tmp_path/JOURNAL,{"version":1,"model":"model","pending":False,"usage":[row]})
+    verify_committed_usage(tmp_path,"model",[row],1)
+    with pytest.raises(ArtifactError,match="not fully committed"):
+        verify_committed_usage(tmp_path,"model",[],1)
+
+@pytest.mark.parametrize("category",["provider_usage_unresolved","provider_rate_limit"])
+def test_benchmark_stops_at_live_provider_failure(tmp_path,monkeypatch,category):
+    task=tmp_path/"click-task-001"
+    task.mkdir()
+    run=tmp_path/"run"
+    run.mkdir()
+    (run/"manifest.json").write_text("{}")
+    out=tmp_path/"out"
+    out.mkdir()
+    monkeypatch.setattr(e,"index",lambda *a:[])
+    calls=[]
+    def evaluate(root,task,provider,ident,folder,segments,tokens,seconds,repetition,fixture):
+        calls.append(ident)
+        return {"taskId":task.name,"model":ident,"providerModel":provider.model,"repetition":repetition,
+                "fixture":False,"outcome":"error","category":category,"usage_journal_version":1,
+                "reward":None,"tokens":0,"durationMs":1,"costUsd":None}
+    monkeypatch.setattr(e,"evaluate_one",evaluate)
+    rows=e._benchmark_schedule(tmp_path,run,out,{"a":Generator()},[task],
+        [{"task":task.name,"sha256":{}}],10000,60,3,False,False)
+    assert len(rows)==len(calls)==1

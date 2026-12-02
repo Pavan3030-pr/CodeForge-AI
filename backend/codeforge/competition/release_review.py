@@ -9,6 +9,7 @@ from .artifacts import load_manifest, report, safe_child, verify_task
 from .baseline import COMMIT, verify_clone
 from .intelligence import index, upstream_snapshot, review_candidate
 from .evaluation import write_json
+from .usage_journal import journal_live, JournaledProvider, VERSION
 from ..budget import Budget
 from ..contracts import Spec
 
@@ -26,6 +27,7 @@ def audit_release(root:Path,run:Path,out:Path,reviewer,tokens=100000,seconds=180
     out.mkdir(parents=True,exist_ok=False)
     upstream=upstream_snapshot(out/"upstream",budget)
     source=index(out/"upstream")
+    reviewer=journal_live(reviewer,out)
     rows=[]
     binding=hashlib.sha256(safe_child(run,"manifest.json").read_bytes()).hexdigest()
     def save():
@@ -35,6 +37,8 @@ def audit_release(root:Path,run:Path,out:Path,reviewer,tokens=100000,seconds=180
                 "independent_screen_passed":len(rows)==5 and all(r["review"]["verdict"]=="novel" for r in rows),
                 "submission_ready":False,
                 "limitation":"Distinct configured model, retrieved upstream excerpts and all other specs; human review still required."}
+        if isinstance(reviewer,JournaledProvider):
+            result.update(usage_journal_version=VERSION,provider_usage=reviewer.usage)
         write_json(out/"independent-review.json",result)
         return result
     save()
