@@ -6,7 +6,7 @@ async function auditNewView(page:Page){const result=await new AxeBuilder({page})
 const task={id:"t1",title:"Coupon validation",family:"Business rules",difficulty:"medium",requirements:["Reject expired coupons"],referencePatch:"+reference",testPatch:"+test",checks:["baseline_feature","reference_feature","regression","repeatability"].map(name=>({name,outcome:"pass",detail:"Test fixture only"})),mutantsKilled:9,mutantsTotal:10,repeatsPassed:3,repeatsTotal:3,status:"accepted"};
 const fixture={schemaVersion:1,runId:"test-run",repository:"https://github.com/acme/shop",commit:"a".repeat(40),tasks:[task,{...task,id:"t2",title:"Weak tests",mutantsKilled:2}],benchmarks:[{taskId:"t1",model:"test-model",outcome:"pass",durationMs:1000,costUsd:null}]};
 async function load(page:Page){await page.goto("/#/validation");await page.getByLabel("Import evidence JSON").setInputFiles({name:"fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();}
-test("landing and repository registry",async({page})=>{await page.goto("/");await expect(page.getByRole("heading",{name:/Build, Verify and\s*Benchmark\s*Coding Tasks/i})).toBeVisible();await page.getByRole("link",{name:"Start with a repository"}).click();await page.getByLabel("GitHub repository URL").fill("https://github.com/acme/shop");await page.getByRole("button",{name:"Save repository draft"}).click();await expect(page.getByText("acme/shop",{exact:true})).toBeVisible();await page.reload();await expect(page.getByText("acme/shop",{exact:true})).toBeVisible();await page.goto("/#/factory");await expect(page.getByLabel("Repository revision")).toHaveValue("cf19179e8e2fd54c601378cec9e0d21bb12b6fb1");const download=page.waitForEvent("download");await page.getByRole("button",{name:"Export config"}).click();expect((await download).suggestedFilename()).toBe("codeforge-run-config.json");});
+test("landing and repository registry",async({page})=>{await page.goto("/");await expect(page.getByRole("heading",{name:/Build better\s*coding tasks\.\s*Proven by execution\./i})).toBeVisible();await page.getByRole("link",{name:"Start with a repository"}).click();await page.getByLabel("GitHub repository URL").fill("https://github.com/acme/shop");await page.getByRole("button",{name:"Save repository draft"}).click();await expect(page.getByText("acme/shop",{exact:true})).toBeVisible();await page.reload();await expect(page.getByText("acme/shop",{exact:true})).toBeVisible();await page.goto("/#/factory");await expect(page.getByLabel("Repository revision")).toHaveValue("cf19179e8e2fd54c601378cec9e0d21bb12b6fb1");const download=page.waitForEvent("download");await page.getByRole("button",{name:"Export config"}).click();expect((await download).suggestedFilename()).toBe("codeforge-run-config.json");});
 test("run API failure is displayed",async({page})=>{await page.goto("/#/repositories");await page.getByLabel("GitHub repository URL").fill("https://github.com/acme/shop");await page.getByRole("button",{name:"Save repository draft"}).click();await page.route("**/api/v1/runs",route=>route.fulfill({status:503,contentType:"application/json",body:"{}"}));await page.goto("/#/factory");await page.getByLabel("Authorize this run and its provider budget").check();await page.getByRole("button",{name:"Start run"}).click();await expect(page.getByRole("alert").filter({hasText:"HTTP 503"})).toBeVisible();});
 test("import, filter, inspect, navigate and export",async({page})=>{await load(page);await page.getByLabel("Filter tasks").selectOption("eligible");await expect(page.getByText("Weak tests",{exact:true})).toHaveCount(0);await page.getByRole("button",{name:"Inspect",exact:true}).click();await expect(page.getByText("Reject expired coupons")).toBeVisible();await page.getByRole("button",{name:"Reference patch"}).click();await expect(page.getByText("+reference",{exact:true})).toBeVisible();await page.evaluate(()=>{location.hash="#/benchmarks"});await expect(page.getByRole("heading",{name:"test-model"})).toBeVisible();await page.evaluate(()=>{location.hash="#/diversity"});await expect(page.getByRole("heading",{name:"Family distribution"})).toBeVisible();await page.evaluate(()=>{location.hash="#/reports"});await expect(page.getByText("mutation threshold (1)")).toBeVisible();await page.evaluate(()=>{location.hash="#/exports"});await expect(page.getByRole("heading",{name:"Export review"})).toBeVisible();const d=page.waitForEvent("download");await page.getByRole("button",{name:"Export eligible records"}).click();expect((await d).suggestedFilename()).toBe("codeforge-eligible-evidence.json");});
 test("malformed evidence rejected",async({page})=>{await page.goto("/#/validation");await page.getByLabel("Import evidence JSON").setInputFiles({name:"invalid.json",mimeType:"application/json",buffer:Buffer.from("{}")});await expect(page.getByRole("alert").filter({hasText:"Invalid CodeForge evidence schema"})).toBeVisible();});
@@ -78,22 +78,21 @@ test("status failure retains receipt for manual recovery",async({page})=>{await 
 
 test("approved light product identity and actual evidence overview",async({page},testInfo)=>{
  await page.goto("/");
- await expect(page.getByRole("img",{name:"Source code, independent verification and packaged evaluation evidence"})).toBeVisible();
- await expect(page.locator(".hero")).toHaveCSS("background-color","rgb(244, 236, 220)");
- await expect(page.locator(".hero-actions .primary")).toHaveCSS("background-color","rgb(20, 100, 71)");
+ await expect(page.getByRole("img",{name:"Bonsai on limestone architectural plinths against a luminous circular halo"})).toBeVisible();
+ await expect(page.locator(".hero")).toHaveCSS("background-color","rgb(238, 233, 223)");
+ await expect(page.locator(".hero-actions .primary")).toHaveCSS("background-color","rgb(7, 88, 60)");
  await page.screenshot({path:testInfo.outputPath("emerald-landing.png"),fullPage:true});
  await load(page);
  await page.evaluate(()=>{location.hash="#/workspace"});
- await expect(page.getByRole("heading",{name:"Evidence at a glance"})).toBeVisible();
- await expect(page.getByRole("progressbar",{name:"Client gate eligible"})).toHaveAttribute("value","1");
- await expect(page.getByRole("progressbar",{name:"Client gate eligible"})).toHaveAttribute("max","2");
+ await expect(page.getByRole("heading",{name:"Validation overview"})).toBeVisible();
+ await expect(page.getByRole("img",{name:"1 of 2 tasks gate eligible"})).toBeVisible();
  await expect(page.getByRole("progressbar",{name:"Mutants detected"})).toHaveAttribute("value","11");
- await expect(page.getByRole("progressbar",{name:"Repeat executions passed"})).toHaveAttribute("value","6");
+ await expect(page.getByRole("progressbar",{name:"Repeat executions"})).toHaveAttribute("value","6");
  await auditNewView(page);
  await page.screenshot({path:testInfo.outputPath("emerald-workspace.png"),fullPage:true});
 });
 
- test("approved artwork loads and factory workflow is visible",async({page})=>{await page.goto("/");const art=page.getByRole("img",{name:"Source code, independent verification and packaged evaluation evidence"});await expect(art).toHaveAttribute("src","/approved-hero-hidpi.webp");await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>[el.naturalWidth,el.naturalHeight])).toEqual([808,562]);await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>{const box=el.getBoundingClientRect();return el.naturalWidth>=Math.ceil(box.width*Math.min(window.devicePixelRatio,2))&&el.naturalHeight>=Math.floor(box.height*Math.min(window.devicePixelRatio,2))-1;})).toBe(true);await page.goto("/#/factory");await expect(page.getByLabel("Generation workflow")).toBeVisible();await expect(page.getByLabel("Generation workflow").getByText("Configure",{exact:true})).toBeVisible();});
+ test("approved artwork loads and factory workflow is visible",async({page})=>{await page.goto("/");const art=page.getByRole("img",{name:"Bonsai on limestone architectural plinths against a luminous circular halo"});await expect(art).toHaveAttribute("src","/editorial-bonsai.webp");await expect(art).toHaveCSS("mask-image","none");await expect(art.locator(".." )).toHaveCSS("mask-image","none");await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>[el.naturalWidth,el.naturalHeight])).toEqual([1032,1160]);await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>{const box=el.getBoundingClientRect();return el.naturalWidth>=Math.ceil(box.width*Math.min(window.devicePixelRatio,2))&&el.naturalHeight>=Math.floor(box.height*Math.min(window.devicePixelRatio,2))-1;})).toBe(true);await page.goto("/#/factory");await expect(page.getByLabel("Generation workflow")).toBeVisible();await expect(page.getByLabel("Generation workflow").getByText("Configure",{exact:true})).toBeVisible();});
 
 test("approved submission artwork and honest package readiness",async({page})=>{
  await load(page);await page.evaluate(()=>{location.hash="#/exports"});
@@ -114,5 +113,14 @@ test("family chart differentiates failure from missing attempts",async({page})=>
  await expect(page.getByRole("img",{name:"model-b · State transitions: 0/1 passed"})).toBeVisible();
  await page.getByLabel("Shared task IDs only").check();
  await expect(page.getByRole("img",{name:"model-b · State transitions: no attempts"})).toBeVisible();
+ await auditNewView(page);
+});
+
+ test("editorial evaluation overview uses actual scoped records",async({page})=>{
+ await load(page);await page.evaluate(()=>{location.hash="#/benchmarks"});
+ const overview=page.getByLabel("Evaluation overview");await expect(overview).toBeVisible();
+ const total=fixture.benchmarks.length,passed=fixture.benchmarks.filter(r=>r.outcome==="pass").length;
+ await expect(overview.getByRole("img",{name:`Cumulative pass rate: ${passed} of ${total} attempts passed`})).toBeVisible();
+ await expect(overview.getByText("Record order · not chronological performance")).toBeVisible();
  await auditNewView(page);
 });
