@@ -125,4 +125,21 @@ test("family chart differentiates failure from missing attempts",async({page})=>
  await auditNewView(page);
 });
 
- test("workspace brand links expose the full visible product name",async({page})=>{await page.goto("/#/workspace");await expect(page.locator(".sidebar-brand")).toHaveAccessibleName("CodeForge AI home");await expect(page.locator(".top-brand")).toHaveAccessibleName("CodeForge AI home");const visible=page.getByRole("link",{name:"CodeForge AI home",exact:true});await expect(visible).toBeVisible();await visible.click();await expect(page.getByRole("heading",{name:/Build better\s*coding tasks\.\s*Proven by execution\./i})).toBeVisible();});
+test("visible brand links expose the product name across responsive navigation",async({page},testInfo)=>{
+ await page.goto("/");
+ const landingBrand=page.locator(".site-nav").getByRole("link",{name:"CodeForge AI",exact:true});
+ await expect(landingBrand).toHaveAccessibleName("CodeForge AI");
+ await expect(landingBrand).toHaveAttribute("href","#/");
+ await page.goto("/#/workspace");
+ const expectedVisible=testInfo.project.name==="desktop"?".sidebar-brand":".top-brand";
+ const expectedHidden=testInfo.project.name==="desktop"?".top-brand":".sidebar-brand";
+ await expect(page.locator(expectedVisible)).toBeVisible();
+ await expect(page.locator(expectedHidden)).toBeHidden();
+ const visible=page.getByRole("link",{name:"CodeForge AI",exact:true});
+ await expect(visible).toHaveCount(1);
+ await expect(visible).toHaveAccessibleName("CodeForge AI");
+ await expect(visible).toHaveAttribute("href","#/");
+ await visible.click();
+ await expect(page.getByRole("heading",{name:/Build better\s*coding tasks\.\s*Proven by execution\./i})).toBeVisible();
+ await expect(landingBrand).toBeVisible();
+});
