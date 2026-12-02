@@ -61,7 +61,7 @@ test("keyboard skip link and navigation focus",async({page})=>{
 });
 
 test("example walkthrough and gate outcome are clear",async({page})=>{
- await page.goto("/");await page.getByRole("button",{name:"Reference patch",exact:true}).click();await expect(page.getByText("def apply_coupon(cart, coupon):",{exact:false})).toBeVisible();await page.getByRole("button",{name:"Independent tests",exact:true}).click();await expect(page.getByText("def test_expired_coupon_is_rejected():",{exact:false})).toBeVisible();
+ await page.goto("/");await page.getByRole("button",{name:"Reference patch",exact:true}).click();await expect(page.getByText("if require_timezone and value.utcoffset() is None:",{exact:false})).toBeVisible();await page.getByRole("button",{name:"Independent tests",exact:true}).click();await expect(page.getByText("def test_naive_datetime_is_rejected():",{exact:false})).toBeVisible();
  await load(page);await page.getByLabel("Search tasks").fill("weak");await expect(page.getByText("Coupon validation",{exact:true})).toHaveCount(0);await expect(page.getByRole("row").filter({hasText:"Weak tests"}).getByText("Blocked",{exact:true})).toBeVisible();
 });
 
