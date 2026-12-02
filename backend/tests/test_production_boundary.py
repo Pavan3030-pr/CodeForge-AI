@@ -1,0 +1,74 @@
+import asyncio
+import pytest
+from fastapi.testclient import TestClient
+from codeforge.api import create_app
+from codeforge.boundary import BodyLimit, allowed_origins, LOCAL_ORIGINS
+
+@pytest.mark.parametrize("origin",["http://example.com","https://","https://user@example.com","https://user:pass@example.com",
+ "https://example.com/path","https://example.com?q=x","https://example.com#x","https://example.com/","https://example.com:99999",
+ "https://example.com:0","https://[::1]","https://*.example.com","https://example.com?"])
+def test_invalid_public_origin(origin):
+    with pytest.raises(ValueError,match="CODEFORGE_PUBLIC_ORIGIN"):
+        allowed_origins(origin,"a"*32)
+
+def test_production_origin_requires_token_and_keeps_api_private(tmp_path,monkeypatch):
+    assert allowed_origins("","")==LOCAL_ORIGINS
+    assert allowed_origins("https://example.com:8443","a"*32)=={"https://example.com:8443"}
+    monkeypatch.setenv("CODEFORGE_PUBLIC_ORIGIN","https://example.com")
+    monkeypatch.delenv("CODEFORGE_OPERATOR_TOKEN",raising=False)
+    with pytest.raises(ValueError,match="CODEFORGE_PUBLIC_ORIGIN"):
+        create_app(tmp_path/"bad")
+    monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN","a"*32)
+    with TestClient(create_app(tmp_path/"db"),base_url="http://localhost:8000") as c:
+        assert c.get("/api/v1/health").status_code==401
+        h={"Authorization":"Bearer "+"a"*32,"Origin":"https://example.com"}
+        assert c.post("/api/v1/runs",json={},headers=h).status_code==422
+        assert c.post("/api/v1/runs",json={},headers={**h,"Origin":"http://localhost:5173"}).status_code==403
+        assert c.get("/api/v1/health",headers={**h,"Host":"example.com"}).status_code==400
+
+def invoke(headers,messages,*,method="POST",kind="http",timeout=10):
+    async def run():
+        called=[]
+        sent=[]
+        queue=iter(messages)
+        async def receive():
+            return next(queue)
+        async def send(message):
+            sent.append(message)
+        async def app(scope,receive,send):
+            called.append(True)
+            if scope["type"]=="http" and scope["method"]=="POST":
+                called.append(await receive())
+                called.append(await receive())
+        await BodyLimit(app,timeout=timeout)({"type":kind,"method":method,"headers":headers},receive,send)
+        return called,sent
+    return asyncio.run(run())
+
+@pytest.mark.parametrize("headers",[
+ [],[(b"content-length",b"1"),(b"content-length",b"1")],
+ [(b"content-length",b"x")],[(b"content-length",b"16385")],
+ [(b"content-length",b"1"),(b"transfer-encoding",b"chunked")]])
+def test_bad_request_headers(headers):
+    called,sent=invoke(headers,[])
+    assert not called and sent[0]["status"]==413
+
+@pytest.mark.parametrize("messages,status",[
+ ([{"type":"http.request","body":b"x"*16385}],413),
+ ([{"type":"http.request","body":b"12","more_body":True},{"type":"http.request","body":b"3"}],400),
+ ([{"type":"http.disconnect"}],400),
+ ([{"type":"http.request"}],400)])
+def test_actual_body_framing(messages,status):
+    called,sent=invoke([(b"content-length",b"2")],messages)
+    assert not called and sent[0]["status"]==status
+
+def test_body_replayed_once_and_nonpost_passthrough():
+    called,sent=invoke([(b"content-length",b"2")],[{"type":"http.request","body":b"a","more_body":True},
+       {"type":"http.request","body":b"b"},{"type":"http.disconnect"}])
+    assert called==[True,{"type":"http.request","body":b"ab","more_body":False},{"type":"http.disconnect"}]
+    assert not sent
+    assert invoke([],[],method="GET")[0]==[True]
+    assert invoke([],[],kind="lifespan")[0]==[True]
+
+def test_stalled_body_times_out():
+    called,sent=invoke([(b"content-length",b"2")],[],timeout=0)
+    assert not called and sent[0]["status"]==408

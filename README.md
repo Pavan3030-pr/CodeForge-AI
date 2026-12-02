@@ -37,3 +37,5 @@ Open the URL printed by Vite. Use Task factory to check the backend connection a
 Backend CI enforces 100% line and branch coverage. Frontend CI checks production builds, desktop/mobile flows, accessibility and performance. The real Harbor integration validates five deterministic fixture packages and browser downloads. Engineering CI checks local concurrency, abrupt process recovery and host portability. Supply-chain CI checks pinned dependencies and emits CycloneDX SBOMs.
 
 **Fixture packages are not competition submissions.** Genuine AI-generated tasks, live solver benchmarks, independent novelty review and the final submission audit require authorized provider execution. Local Docker runtime restrictions are defense in depth, not a guarantee against hostile code or a compromised host. macOS host tests do not establish full Docker Desktop integration.
+
+For the production gateway boundary, see [release and deployment guidance](docs/RELEASE_GATE.md). Keep Harbor execution on a private trusted Docker-capable host.

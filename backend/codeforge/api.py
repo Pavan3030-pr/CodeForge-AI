@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import RunConfig
+from .boundary import BodyLimit, allowed_origins
 from .pipeline import Pipeline
 from .provider import ChatProvider
 from .sandbox import DockerSandbox
@@ -24,6 +25,7 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
     operator_token=os.getenv("CODEFORGE_OPERATOR_TOKEN","")
     if operator_token and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}",operator_token):
         raise ValueError("CODEFORGE_OPERATOR_TOKEN must be 32–256 URL-safe characters")
+    origins=allowed_origins(os.getenv("CODEFORGE_PUBLIC_ORIGIN",""),operator_token)
     path=Path(store_path or os.getenv("CODEFORGE_DB","data/runs.sqlite3"))
     store=Store(path)
     root=Path(artifact_root or path.parent/"competition-runs").resolve()
@@ -43,27 +45,19 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         pool.shutdown(wait=True,cancel_futures=False)
 
     app=FastAPI(title="CodeForge API",version="0.3.0",lifespan=lifespan)
+    app.add_middleware(BodyLimit)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1"])
 
     @app.middleware("http")
     async def local_boundary(request:Request,call_next):
         origin=request.headers.get("origin")
-        if origin and origin not in {"http://localhost:5173","http://127.0.0.1:5173",
-                                     "http://localhost:8000","http://127.0.0.1:8000",
-                                     "http://localhost:4173","http://127.0.0.1:4173"}:
+        if origin and origin not in origins:
             return JSONResponse({"detail":"Origin not permitted"},status_code=403)
         if operator_token and not secrets.compare_digest(
             request.headers.get("authorization","").encode("utf-8"),("Bearer "+operator_token).encode("utf-8")
         ):
             return JSONResponse({"detail":"Operator authorization required"},status_code=401,
                                 headers={"WWW-Authenticate":"Bearer","Cache-Control":"no-store"})
-        if request.method=="POST":
-            try:
-                size=int(request.headers.get("content-length","-1"))
-            except ValueError:
-                size=-1
-            if size<0 or size>16384:
-                return JSONResponse({"detail":"Request length required; maximum 16 KiB"},status_code=413)
         response=await call_next(request)
         response.headers["Cache-Control"]="no-store"
         response.headers["X-Content-Type-Options"]="nosniff"
