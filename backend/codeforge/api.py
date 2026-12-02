@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import RunConfig
 from .boundary import BodyLimit, allowed_origins
+from .operations import readiness
 from .pipeline import Pipeline
 from .provider import ChatProvider
 from .sandbox import DockerSandbox
@@ -68,6 +69,11 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         return {"status":"ok","mode":selected,"providerConfigured":bool(pipeline_factory or competition_factory or (
             os.getenv("CODEFORGE_AI_KEY") and os.getenv("CODEFORGE_AI_MODEL") and os.getenv("CODEFORGE_AI_ENDPOINT"))),
             "adapter":"click-harbor-0.25.0" if selected=="competition" else "python-unittest-v1"}
+
+    @app.get("/api/v1/readiness")
+    def ready():
+        result=readiness(path,root,selected,provider_override=bool(pipeline_factory or competition_factory))
+        return JSONResponse(result,status_code=200 if result["status"]=="ready" else 503)
 
     @app.get("/api/v1/competition/config")
     def competition_config():

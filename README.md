@@ -39,3 +39,5 @@ Backend CI enforces 100% line and branch coverage. Frontend CI checks production
 **Fixture packages are not competition submissions.** Genuine AI-generated tasks, live solver benchmarks, independent novelty review and the final submission audit require authorized provider execution. Local Docker runtime restrictions are defense in depth, not a guarantee against hostile code or a compromised host. macOS host tests do not establish full Docker Desktop integration.
 
 For the production gateway boundary, see [release and deployment guidance](docs/RELEASE_GATE.md). Keep Harbor execution on a private trusted Docker-capable host.
+
+The authenticated `/api/v1/readiness` route checks local host prerequisites without calling AI providers. See the release guide for SQLite snapshot and restore instructions.
