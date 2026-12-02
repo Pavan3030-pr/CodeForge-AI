@@ -49,16 +49,7 @@ body{background:var(--paper);color:var(--ink)}
 .source-facts>div:first-child{background:#e4ead6;border-color:#c4d2b5}
 .source-facts svg{flex:none;color:#146447}.source-facts span{min-width:0;font-size:12px;color:#435344}.source-facts code,.source-facts strong{display:block;margin-top:6px;overflow-wrap:anywhere;color:#234b38;font-size:14px}
 .source-facts strong{font-size:24px;font-variant-numeric:tabular-nums}.source-preview-title{overflow-wrap:anywhere;margin-bottom:10px}.source-explorer select{max-width:100%;min-width:0}.inspector-search{display:grid;gap:7px;font-size:13px;font-weight:650;color:#435344}.inspector-search input{min-width:0}
-.project-shell .panel-header>div{min-width:0}.project-shell .panel-header h2,.project-shell .manifest dd,.project-shell .source-bar span{overflow-wrap:anywhere}
+.project-shell .panel-header>div{min-width:0}.project-shell :is(.panel-header h2,.manifest dd,.source-bar span){overflow-wrap:anywhere}
 .project-shell .table-wrap{max-width:100%}.project-shell .check-list li>div{min-width:0;overflow-wrap:anywhere}
 @media(max-width:780px){.source-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.source-facts>div:first-child{grid-column:1/-1}.source-facts>div{padding:11px}.project-shell .panel-header{flex-wrap:wrap}.project-shell .action-row{gap:10px}.project-shell .manifest dd{min-width:0}}
 
-/* Final workbench alignment: consistent surface rhythm and wrapping. */
-.project-shell .content .stacked{scroll-margin-top:84px}
-.project-shell .panel :is(h2,h3){text-wrap:pretty}
-.project-shell .table-controls select{max-width:100%;min-width:0}
-.project-shell .panel-header .table-controls{min-width:0}
-.project-shell .source-bar{overflow-wrap:anywhere}
-.project-shell .panel .button:focus-visible,.project-shell .task-index button:focus-visible{outline-offset:3px}
-.project-shell .panel :is(pre,code){font-variant-ligatures:none}
-@media(max-width:780px){.project-shell .table-controls{width:100%;align-items:stretch}.project-shell .table-controls select{flex:1 1 125px}.project-shell .panel-header .button{min-height:44px}.project-shell .source-bar{gap:6px}}
