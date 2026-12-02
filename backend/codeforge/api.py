@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import RunConfig
 from .boundary import BodyLimit, allowed_origins
-from .operations import readiness
+from .operations import readiness, provider_ready
 from .telemetry import Metrics, RequestTelemetry
 from .pipeline import Pipeline
 from .provider import ChatProvider
@@ -74,8 +74,7 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
 
     @app.get("/api/v1/health")
     def health():
-        return {"status":"ok","mode":selected,"providerConfigured":bool(pipeline_factory or competition_factory or (
-            os.getenv("CODEFORGE_AI_KEY") and os.getenv("CODEFORGE_AI_MODEL") and os.getenv("CODEFORGE_AI_ENDPOINT"))),
+        return {"status":"ok","mode":selected,"providerConfigured":bool(pipeline_factory or competition_factory or provider_ready()),
             "adapter":"click-harbor-0.25.0" if selected=="competition" else "python-unittest-v1"}
 
     @app.get("/api/v1/readiness")

@@ -12,12 +12,12 @@ KEYS = ("CODEFORGE_AI_KEY", "CODEFORGE_REVIEW_KEY", "CODEFORGE_SOLVER_KEY_A", "C
 def fixture():
     return {
         "GENERATION_TOKENS": "500000", "SOLVER_TOKENS": "30000", "REVIEW_TOKENS": "100000",
-        "CODEFORGE_AI_ENDPOINT": "https://example.invalid/v1/chat/completions",
-        "CODEFORGE_REVIEW_ENDPOINT": "https://example.invalid/v1/chat/completions",
-        "CODEFORGE_AI_MODEL": "generator", "CODEFORGE_REVIEW_MODEL": "reviewer",
+        "CODEFORGE_AI_ENDPOINT": "https://openrouter.ai/api/v1/chat/completions",
+        "CODEFORGE_REVIEW_ENDPOINT": "https://openrouter.ai/api/v1/chat/completions",
+        "CODEFORGE_AI_MODEL": "qwen/qwen3-coder:free", "CODEFORGE_REVIEW_MODEL": "openai/gpt-oss-120b:free",
         "CODEFORGE_SOLVER_MODELS": json.dumps([
-            {"id": "a", "endpoint": "https://example.invalid/v1/chat/completions", "model": "solver-a", "key_env": KEYS[2]},
-            {"id": "b", "endpoint": "https://example.invalid/v1/chat/completions", "model": "solver-b", "key_env": KEYS[3]},
+            {"id": "a", "endpoint": "https://openrouter.ai/api/v1/chat/completions", "model": "particle-ai/particle-1:free", "key_env": KEYS[2]},
+            {"id": "b", "endpoint": "https://openrouter.ai/api/v1/chat/completions", "model": "meta-llama/llama-3.3-70b-instruct:free", "key_env": KEYS[3]},
         ]),
         **{name + "_PRESENT": "true" for name in KEYS},
     }
@@ -63,8 +63,10 @@ class ConfigurationTests(unittest.TestCase):
                     self.check({**fixture(), name: endpoint}, "Invalid or missing HTTPS endpoint")
 
     def test_model_identity(self):
-        self.check({**fixture(), "CODEFORGE_REVIEW_MODEL": " GENERATOR "}, "Reviewer model must differ")
+        self.check({**fixture(), "CODEFORGE_REVIEW_MODEL": "qwen/qwen3-coder:free"}, "Reviewer model must differ")
         self.check({**fixture(), "CODEFORGE_AI_MODEL": " "}, "Invalid or missing model")
+        for value in ("openrouter/auto","qwen/qwen3-coder","openrouter/free"):
+            self.check({**fixture(),"CODEFORGE_AI_MODEL":value},"Invalid or missing model")
 
     def test_bad_solver_json(self):
         for raw in ("{bad", "[]", "{}", "[null,null]", "[{},{}]"):
@@ -79,7 +81,7 @@ class ConfigurationTests(unittest.TestCase):
             ("key_env", "UNAUTHORIZED", "dedicated solver key"),
             ("endpoint", "http://example.invalid", "Invalid solver HTTPS endpoint"),
             ("endpoint", 123, "Invalid solver HTTPS endpoint"),
-            ("model", "SOLVER-B", "identities must differ"),
+            ("model", "meta-llama/llama-3.3-70b-instruct:free", "identities must differ"),
             ("model", None, "Invalid solver model"),
         ):
             with self.subTest(field=field, value=value):

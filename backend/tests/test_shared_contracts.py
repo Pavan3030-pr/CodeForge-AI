@@ -16,22 +16,23 @@ from test_competition_artifacts import verified_package
 @pytest.mark.parametrize("endpoint",["http://example.com","https://user:pw@example.com","https://example.com/#fragment","https://"])
 def test_provider_rejects_invalid_endpoint(endpoint):
     with pytest.raises(ValueError,match="HTTPS"):
-        provider.ChatProvider(endpoint,"test","model")
+        provider.ChatProvider(endpoint,"test","qwen/qwen3-coder:free")
 
 def test_provider_environment_and_redirect(monkeypatch):
-    monkeypatch.setenv("CODEFORGE_AI_ENDPOINT","https://example.com/v1/chat/completions")
+    monkeypatch.setenv("CODEFORGE_AI_ENDPOINT","https://openrouter.ai/api/v1/chat/completions")
     monkeypatch.setenv("CODEFORGE_AI_KEY","test")
-    monkeypatch.setenv("CODEFORGE_AI_MODEL","model")
-    assert provider.ChatProvider.from_env().model=="model"
+    monkeypatch.setenv("CODEFORGE_AI_MODEL","qwen/qwen3-coder:free")
+    assert provider.ChatProvider.from_env().model=="qwen/qwen3-coder:free"
     assert provider.NoRedirect().redirect_request(None,None,302,"",{},"https://elsewhere.com") is None
 
 @pytest.fixture
 def client_provider():
-    return provider.ChatProvider("https://example.com/v1/chat/completions","test","model")
+    return provider.ChatProvider("https://openrouter.ai/api/v1/chat/completions","test","qwen/qwen3-coder:free")
 
 @pytest.mark.parametrize("exc,category",[
     (HTTPError("https://example.com",401,"",{},None),"provider_auth"),
     (HTTPError("https://example.com",429,"",{},None),"provider_rate_limit"),
+    (HTTPError("https://example.com",402,"",{},None),"provider_quota"),
     (HTTPError("https://example.com",500,"",{},None),"provider_http"),
     (URLError("offline"),"provider_transport"),
     (RuntimeError("invalid"),"provider_invalid_response")])
@@ -55,7 +56,7 @@ def install_response(monkeypatch,payload):
     return opener
 
 def test_provider_usage_and_non_object_response(monkeypatch,client_provider):
-    install_response(monkeypatch,{"usage":{"total_tokens":10,"prompt_tokens":-1,"currency":"USD","cost":.04},
+    install_response(monkeypatch,{"usage":{"total_tokens":10,"prompt_tokens":-1,"cost":0},
         "choices":[{"message":{"content":"[]"}}]})
     budget=Budget(10000,60)
     with pytest.raises(provider.ProviderFailure,match="invalid_response"):
@@ -63,7 +64,7 @@ def test_provider_usage_and_non_object_response(monkeypatch,client_provider):
     assert budget.used_tokens==10
     assert client_provider.usage[0]["input_tokens"] is None
     assert client_provider.usage[0]["output_tokens"] is None
-    assert client_provider.usage[0]["cost_usd"]==.04
+    assert client_provider.usage[0]["cost_usd"]==0
 
 def test_provider_invalid_usage_and_budget(monkeypatch,client_provider):
     install_response(monkeypatch,{"usage":{"total_tokens":True},"choices":[]})
@@ -218,10 +219,49 @@ def test_resume_rejects_unverified_checkpoint(tmp_path,monkeypatch):
     with TestClient(api.create_app(db,artifact_root=root),base_url="http://localhost:8000") as client:
         assert client.post("/api/v1/runs/"+ident+"/resume",json={}).status_code==409
 
-def test_provider_omits_unreported_cost(monkeypatch,client_provider):
-    install_response(monkeypatch,{"usage":{"total_tokens":10},"choices":[{"message":{"content":"{}"}}]})
+@pytest.mark.parametrize("cost",[None,True,-1,.001,"0",float("inf")])
+def test_provider_blocks_unknown_or_nonzero_cost(monkeypatch,client_provider,cost):
+    opener=install_response(monkeypatch,{"usage":{"total_tokens":10,"cost":cost},"choices":[{"message":{"content":"{}"}}]})
+    budget=Budget(10000,60)
+    with pytest.raises(provider.ProviderFailure,match="provider_cost_unverified"):
+        client_provider.generate("test","prompt",budget)
+    assert budget.used_tokens==10
+    with pytest.raises(provider.ProviderFailure,match="provider_cost_unverified"):
+        client_provider.generate("test","prompt",budget)
+    assert opener.open.call_count==1
+
+@pytest.mark.parametrize("model",[None,"model","openrouter/free","openrouter/auto","qwen/qwen3-coder","qwen/qwen3-coder:free:online","Qwen/qwen3-coder:free"])
+def test_provider_rejects_nonfree_model(model):
+    with pytest.raises(ValueError,match="explicit named :free"):
+        provider.ChatProvider("https://openrouter.ai/api/v1/chat/completions","test",model)
+
+@pytest.mark.parametrize("endpoint",["https://example.com/v1/chat/completions","https://openrouter.ai/api/v1/chat/completions?token=x","https://openrouter.ai/api/v1/chat/completions/","https://openrouter.ai.evil.test/api/v1/chat/completions"])
+def test_provider_rejects_unapproved_https_route(endpoint):
+    with pytest.raises(ValueError,match="approved HTTPS"):
+        provider.ChatProvider(endpoint,"test","qwen/qwen3-coder:free")
+
+def test_provider_zero_price_request(monkeypatch,client_provider):
+    opener=install_response(monkeypatch,{"usage":{"total_tokens":10,"cost":0},"choices":[{"message":{"content":"{}"}}]})
     assert client_provider.generate("test","prompt",Budget(10000,60))=={}
-    assert client_provider.usage[0]["cost_usd"] is None
+    req=opener.open.call_args.args[0]
+    body=json.loads(req.data)
+    assert req.full_url=="https://openrouter.ai/api/v1/chat/completions"
+    assert body["model"]=="qwen/qwen3-coder:free"
+    assert body["provider"]=={"allow_fallbacks":False,"max_price":{"prompt":0,"completion":0,"request":0}}
+    assert body["usage"]=={"include":True}
+    assert "models" not in body and "plugins" not in body
+    assert client_provider.usage[0]["cost_usd"]==0
+
+@pytest.mark.parametrize("status,category",[(401,"provider_auth"),(402,"provider_quota"),(429,"provider_rate_limit")])
+def test_provider_stops_after_quota_or_auth_failure(monkeypatch,client_provider,status,category):
+    opener=Mock()
+    opener.open.side_effect=HTTPError("https://openrouter.ai/api/v1/chat/completions",status,"",{},None)
+    monkeypatch.setattr(provider,"build_opener",lambda *args:opener)
+    for _ in range(2):
+        with pytest.raises(provider.ProviderFailure,match=category):
+            client_provider.generate("test","prompt",Budget(10000,60))
+    assert opener.open.call_count==1
+
 
 def test_provider_rejects_overlong_response(monkeypatch,client_provider):
     install_response(monkeypatch,{"oversize":"x"*(1024*1024)})

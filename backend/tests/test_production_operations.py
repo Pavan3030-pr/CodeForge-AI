@@ -51,10 +51,10 @@ def test_provider_configuration_only(monkeypatch):
     monkeypatch.delenv("CODEFORGE_AI_KEY",raising=False)
     assert not o.provider_ready()
     monkeypatch.setenv("CODEFORGE_AI_KEY","test")
-    monkeypatch.setenv("CODEFORGE_AI_MODEL","model")
+    monkeypatch.setenv("CODEFORGE_AI_MODEL","qwen/qwen3-coder:free")
     monkeypatch.setenv("CODEFORGE_AI_ENDPOINT","http://example.com")
     assert not o.provider_ready()
-    monkeypatch.setenv("CODEFORGE_AI_ENDPOINT","https://example.com/v1/chat/completions")
+    monkeypatch.setenv("CODEFORGE_AI_ENDPOINT","https://openrouter.ai/api/v1/chat/completions")
     assert o.provider_ready()
 
 def test_readiness_api_and_development_scope(tmp_path,monkeypatch):

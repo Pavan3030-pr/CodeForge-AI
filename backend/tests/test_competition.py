@@ -124,12 +124,12 @@ def test_package_integrity(tmp_path):
         package_hashes(tmp_path)
 
 def test_solver_configuration_rejects_missing_secret(monkeypatch):
-    monkeypatch.setenv("CODEFORGE_SOLVER_MODELS",json.dumps([{"id":"a","endpoint":"https://example.com/v1/chat/completions","model":"example","key_env":"MISSING_KEY"}]))
+    monkeypatch.setenv("CODEFORGE_SOLVER_MODELS",json.dumps([{"id":"a","endpoint":"https://openrouter.ai/api/v1/chat/completions","model":"qwen/qwen3-coder:free","key_env":"MISSING_KEY"}]))
     monkeypatch.delenv("MISSING_KEY",raising=False)
     with pytest.raises(ValueError,match="missing"):
         models_from_env()
     monkeypatch.setenv("MISSING_KEY","test-secret")
-    assert models_from_env()["a"].model=="example"
+    assert models_from_env()["a"].model=="qwen/qwen3-coder:free"
 
 def test_comparison_preserves_unknown(tmp_path):
     (tmp_path/"manifest.json").write_text(json.dumps({"attempts":[{"candidate":"candidates/1-1","status":"rejected"}]}))
@@ -153,21 +153,21 @@ def test_single_attempt_policy_does_not_retry_invalid_patch(tmp_path,monkeypatch
         factory.build_candidate(tmp_path,tmp_path,None,Budget(10000,60),None,"context",{})
     assert len(calls)==3
 
-def test_provider_usage_records_explicit_usd_only(monkeypatch):
+def test_provider_usage_records_reported_zero(monkeypatch):
     from codeforge import provider as module
     class Response:
         def __enter__(self): return self
         def __exit__(self,*args): return False
         def read(self,*args):
-            return json.dumps({"usage":{"total_tokens":12,"prompt_tokens":10,"completion_tokens":2,"cost_usd":.001},
+            return json.dumps({"usage":{"total_tokens":12,"prompt_tokens":10,"completion_tokens":2,"cost":0},
                 "choices":[{"message":{"content":"{}"}}]}).encode()
     class Opener:
         def open(self,*args,**kwargs): return Response()
     monkeypatch.setattr(module,"build_opener",lambda *args:Opener())
-    client=module.ChatProvider("https://example.com/v1/chat/completions","test-key","test-model")
+    client=module.ChatProvider("https://openrouter.ai/api/v1/chat/completions","test-key","qwen/qwen3-coder:free")
     budget=Budget(10000,60)
     assert client.generate("test","hello",budget)=={}
-    assert budget.used_tokens==12 and client.usage[0]["cost_usd"]==.001
+    assert budget.used_tokens==12 and client.usage[0]["cost_usd"]==0
     assert client.usage[0]["input_tokens"]==10
 
 from codeforge.competition.integrity import validate_observation
@@ -228,7 +228,7 @@ def test_invalid_solution_has_no_fabricated_reward():
     assert s["observed_rewards"]==1
 
 def test_duplicate_solver_aliases_rejected(monkeypatch):
-    config=[{"id":ident,"endpoint":"https://example.com/v1/chat/completions","model":"same","key_env":"TEST_KEY"} for ident in ("one","two")]
+    config=[{"id":ident,"endpoint":"https://openrouter.ai/api/v1/chat/completions","model":"qwen/qwen3-coder:free","key_env":"TEST_KEY"} for ident in ("one","two")]
     monkeypatch.setenv("CODEFORGE_SOLVER_MODELS",json.dumps(config))
     monkeypatch.setenv("TEST_KEY","test")
     with pytest.raises(ValueError,match="Duplicate solver model"):

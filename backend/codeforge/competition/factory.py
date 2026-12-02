@@ -204,7 +204,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
             except ProviderFailure as exc:
                 entry["reason"]=exc.category
                 record_attempt(exc.category)
-                if exc.category in {"provider_auth","provider_rate_limit","provider_transport"}:
+                if exc.category in {"provider_auth","provider_rate_limit","provider_transport","provider_quota","provider_cost_unverified"}:
                     return False
             except RunCancelled:
                 entry["reason"]="Cancellation requested"

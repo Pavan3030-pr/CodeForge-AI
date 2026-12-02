@@ -75,7 +75,7 @@ def test_rejected_family_does_not_block_others(tmp_path,monkeypatch,orchestratio
     assert len(m["accepted"])==4 and len(m["attempts"])==7
     assert all(x["status"]=="rejected" for x in m["attempts"][:3])
 
-@pytest.mark.parametrize("exc,reason",[(ProviderFailure("provider_auth"),"provider_auth"),
+@pytest.mark.parametrize("exc,reason",[(ProviderFailure("provider_auth"),"provider_auth"),(ProviderFailure("provider_quota"),"provider_quota"),(ProviderFailure("provider_cost_unverified"),"provider_cost_unverified"),
     (BudgetExceeded("limit"),"Budget exhausted"),(RunCancelled("stop"),"Cancellation requested")])
 def test_generation_stop_persists_reason(tmp_path,orchestration,exc,reason):
     class Broken(Generator):

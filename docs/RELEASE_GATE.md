@@ -2,13 +2,13 @@
 
 The consolidated GitHub Actions workflow runs the existing backend, source-grounded factory, frontend, reliability, five-package integration, candidate-draft and dependency audit workflows plus configuration regression tests, on one revision. The final job fails if any dependency fails, skips or is cancelled. Its JSON artifact identifies the commit and actual job conclusions; it does not claim a competition score or submission approval.
 
-Run **Consolidated engineering release gate** manually before a release, or on changes to its orchestration file. Ordinary component CI remains active. The gate never dispatches the paid live workflow or passes provider credentials to reusable jobs. Candidate preflight within the reusable job is presence-only and does not determine its engineering verdict.
+Run **Consolidated engineering release gate** manually before a release, or on changes to its orchestration file. Ordinary component CI remains active. The gate never dispatches the live model workflow or passes provider credentials to reusable jobs. Candidate preflight within the reusable job is presence-only and does not determine its engineering verdict.
 
 ## Deployment-stage provider execution
 
 CodeForge's current backend is intentionally local/single-user, requires Docker access and only trusts loopback hosts. Do not expose it directly on the public internet or mount a Docker socket into an untrusted web service. A public multi-user service would need a separate authenticated gateway, isolation and resource controls; this release does not claim those capabilities.
 
-You may run the genuine live evidence sequence on the trusted backend execution host instead of storing keys in GitHub Actions. Install the locked Harbor dependencies and configure authorized OpenAI-compatible endpoints and model IDs in the server's secret manager. Do not send them to the frontend. Choose a generator and distinct reviewer, and two distinct solver identities; the solver JSON contains id, endpoint, model and key_env (not key values). The commands below assume a fresh working directory and explicit operator authorization for model requests.
+You may run the genuine live evidence sequence on the trusted backend execution host instead of storing keys in GitHub Actions. Install the locked Harbor dependencies and configure the approved free-only OpenRouter endpoint and explicit :free model IDs in the server's secret manager. Do not send them to the frontend. Choose a generator and distinct reviewer, and two distinct solver identities; the solver JSON contains id, endpoint, model and key_env (not key values). The commands below assume a fresh working directory and explicit operator authorization for model requests.
 
 From backend, after exporting CODEFORGE_AI_ENDPOINT, CODEFORGE_AI_MODEL and CODEFORGE_AI_KEY for the generator:
 ```sh
@@ -37,7 +37,7 @@ result = export_live_evidence(root/"generation", root/"review", root/"benchmark"
 PY
 ```
 
-Review the archive and actual evidence before submission. The generation, review and solver caps are separate; 30 solver attempts are planned. Providers can charge for usage and may exceed requested caps. No live result can be inferred from the credential-free engineering gate.
+Review the archive and actual evidence before submission. The generation, review and solver caps are separate; 30 solver attempts are planned. Use an account without purchased credits, payment method, auto-recharge or BYOK; runtime enforces an explicit free model, a zero routing price ceiling and no fallback. Free-tier quotas may interrupt execution. No live result can be inferred from the credential-free engineering gate.
 
 To continue a benchmark interrupted at a clean checkpoint, repeat its exact command with --resume and the original output directory. A partially written attempt is not automatically repeated, to avoid potentially duplicate provider charges. See COMPETITION.md for recovery limits.
 
@@ -59,3 +59,8 @@ The authenticated GET `/api/v1/metrics` endpoint returns fixed-cardinality proce
 The [gateway deployment template](../deploy/README.md) provides a same-origin nginx frontend, separate browser authentication, private API token injection, POST origin enforcement and resource limits. Production gateway CI exercises TLS and authentication against the actual FastAPI service using disposable credentials. No host or live provider is configured by this template.
 
 The consolidated gate now includes the production HTTPS gateway and launcher contract, including the production frontend build. The systemd deployment template and persistent state layout are documented in deploy/README.md. The gate still uses disposable credentials only and does not claim a deployed production host.
+
+## Phase 2 — ₹0 inference policy
+All real model requests now require the exact HTTPS endpoint https://openrouter.ai/api/v1/chat/completions and a named :free model; generic paid routes and automatic model routers are rejected. A zero prompt/completion/request price ceiling and disabled provider fallback are sent on every request. A provider-reported usage.cost of exactly zero is required to accept a response; unknown or nonzero cost, 401/403, 402 and 429 latch the adapter closed. Generation stops on these failures and retains its checkpoint. No blind retries, no payment escalation. The model account must have no purchased credits, attached payment method, auto-recharge or BYOK; these external settings cannot be verified by local readiness. GitHub live-evidence workflow is configuration regression only and cannot access provider keys or execute inference. Use the backend host for actual generation, review and benchmarks, preserving genuine evidence and verified checkpoints.
+
+Candidate models (catalog checked 2026-12-02, not authenticated): qwen/qwen3-coder:free for generation, openai/gpt-oss-120b:free for independent review, particle-ai/particle-1:free and meta-llama/llama-3.3-70b-instruct:free for distinct solvers. Confirm availability and actual quota immediately before deployment. OpenRouter lists 50 free requests/day for the free account, shared across models; do not assume the complete generation, independent review and 30-attempt benchmark fit one quota window. Split stages across legitimate quota windows; do not create multiple accounts to bypass limits. See https://openrouter.ai/pricing and https://openrouter.ai/collections/free-models. No authenticated requests or actual charges have been made for this implementation.

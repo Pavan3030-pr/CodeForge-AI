@@ -1,24 +1,17 @@
-import json, os, re
-from urllib.parse import urlsplit
+import json, os, re, sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"backend"))
+from codeforge.free_policy import FREE_ENDPOINT, free_model
 
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
 
 def https_endpoint(value):
-    if not isinstance(value, str) or not value or any(c.isspace() for c in value):
-        return False
-    try:
-        url = urlsplit(value)
-        port = url.port
-        return bool(url.scheme == "https" and url.hostname and not url.username
-                    and not url.password and not url.fragment and not url.query
-                    and (port is None or 1 <= port <= 65535))
-    except ValueError:
-        return False
+    return value == FREE_ENDPOINT
 
 def model(value):
-    return isinstance(value, str) and bool(value.strip()) and len(value) <= 200
+    return free_model(value)
 
 for name in ("GENERATION_TOKENS", "SOLVER_TOKENS", "REVIEW_TOKENS"):
     value = os.environ.get(name, "")
