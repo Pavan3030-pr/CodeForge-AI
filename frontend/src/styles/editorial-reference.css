@@ -52,3 +52,13 @@ body{background:var(--paper);color:var(--ink)}
 .project-shell .panel-header>div{min-width:0}.project-shell .panel-header h2,.project-shell .manifest dd,.project-shell .source-bar span{overflow-wrap:anywhere}
 .project-shell .table-wrap{max-width:100%}.project-shell .check-list li>div{min-width:0;overflow-wrap:anywhere}
 @media(max-width:780px){.source-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.source-facts>div:first-child{grid-column:1/-1}.source-facts>div{padding:11px}.project-shell .panel-header{flex-wrap:wrap}.project-shell .action-row{gap:10px}.project-shell .manifest dd{min-width:0}}
+
+/* Final workbench alignment: consistent surface rhythm and wrapping. */
+.project-shell .content .stacked{scroll-margin-top:84px}
+.project-shell .panel :is(h2,h3){text-wrap:pretty}
+.project-shell .table-controls select{max-width:100%;min-width:0}
+.project-shell .panel-header .table-controls{min-width:0}
+.project-shell .source-bar{overflow-wrap:anywhere}
+.project-shell .panel .button:focus-visible,.project-shell .task-index button:focus-visible{outline-offset:3px}
+.project-shell .panel :is(pre,code){font-variant-ligatures:none}
+@media(max-width:780px){.project-shell .table-controls{width:100%;align-items:stretch}.project-shell .table-controls select{flex:1 1 125px}.project-shell .panel-header .button{min-height:44px}.project-shell .source-bar{gap:6px}}
