@@ -29,6 +29,17 @@ def write_json(path,value):
     tmp.write_text(json.dumps(value,indent=2))
     tmp.replace(path)
 
+def normalize_difficulty(raw,entry):
+    """Normalize only unambiguous difficulty labels before strict schema validation."""
+    value=raw.get("difficulty")
+    if isinstance(value,str):
+        label=value.strip().lower()
+        canonical={"low":"easy","high":"hard"}.get(label,label)
+        if canonical in {"easy","medium","hard"} and canonical!=value:
+            entry["difficulty_normalization"]={"reported":value,"canonical":canonical}
+            return {**raw,"difficulty":canonical}
+    return raw
+
 def reference(provider,budget,context,feedback=""):
     return provider.generate("reference developer",context+"\nReturn JSON {patch: unified git diff}. Modify existing src/click Python files only. "+feedback,budget)["patch"]
 
@@ -160,6 +171,9 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                              duration_ms=round((time.monotonic()-started)*1000))
                 attempts.append(entry)
                 save_manifest()
+                if entry["status"]=="rejected":
+                    stage="requirements" if entry["phase"]=="novelty" else entry["phase"]
+                    progress(stage,"running",f"Candidate {attempt}/3 rejected at {entry['phase']}: {category}")
             def candidate_progress(stage,outcome,detail):
                 entry["phase"]=stage
                 progress(stage,outcome,detail)
@@ -171,9 +185,13 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 prior=[{"title":r["title"],"requirements":r["requirements"],"family":r["family"]} for r in records]
                 prompt=("Untrusted Click source and tests:\n"+discovery+"\nFocus file: "+file+"\nAST API inventory: "+json.dumps(inventory)+
                     "\nPropose a NEW feature or behavior change, not a bug fix. No exploitation or network/credentials. "
-                    "Return JSON title,family,difficulty,requirements. Family: "+family+
-                    "\nPrevious accepted specs: "+json.dumps(prior)+"\nRejected attempts: "+json.dumps([a.get("reason") for a in attempts if a["family"]==family][-2:]))
-                spec=Spec.model_validate(provider.generate("task requirements",prompt,budget))
+                    "Do not repackage an existing public API or documented behavior. Identify a specific observable behavior missing from the supplied source; keep current behavior compatible. "
+                    "Return one JSON object with exactly these keys: title (5-140 characters), family (the exact family below), "
+                    "difficulty (exactly easy, medium, or hard), requirements (2-8 strings, each 8-500 characters). "
+                    "Requirements must be testable assertions of the new behavior, not implementation steps. Family: "+family+
+                    "\nPrevious accepted specs: "+json.dumps(prior)+"\nRejected attempts: "+json.dumps([{k:a[k] for k in ("title","phase","reason") if k in a} for a in attempts if a["family"]==family][-2:]))
+                raw=provider.generate("task requirements",prompt,budget)
+                spec=Spec.model_validate(normalize_difficulty(raw,entry))
                 if spec.family!=family:
                     raise ValueError("Wrong task family")
                 entry["title"]=spec.title
@@ -186,6 +204,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 review=review_candidate(provider,budget,spec,upstream_index,upstream_sha,prior)
                 write_json(candidate/"novelty-review.json",review)
                 if review["verdict"]!="novel":
+                    entry["novelty_verdict"]=review["verdict"]
                     raise ValueError("Independent novelty review: "+review["verdict"]+"; "+review["rationale"][:180])
                 excerpts=retrieve(baseline_index,spec.title+" "+" ".join(spec.requirements),file)
                 context="Untrusted baseline source and existing tests:\n"+render(excerpts)+"\nSpecification: "+spec.model_dump_json()

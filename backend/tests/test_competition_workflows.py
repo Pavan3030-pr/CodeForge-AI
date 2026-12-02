@@ -1121,3 +1121,48 @@ def test_benchmark_stops_at_live_provider_failure(tmp_path,monkeypatch,category)
     rows=e._benchmark_schedule(tmp_path,run,out,{"a":Generator()},[task],
         [{"task":task.name,"sha256":{}}],10000,60,3,False,False)
     assert len(rows)==len(calls)==1
+
+@pytest.mark.parametrize("label,canonical",[
+    ("high","hard"),("low","easy"),(" HARD ","hard"),("Medium","medium"),("easy","easy")
+])
+def test_generation_normalizes_unambiguous_difficulty(tmp_path,orchestration,label,canonical):
+    class Difficulty(Generator):
+        def generate(self,role,prompt,budget):
+            assert "exactly easy, medium, or hard" in prompt
+            assert "2-8 strings" in prompt
+            return {**super().generate(role,prompt,budget),"difficulty":label}
+    out=tmp_path/"out"
+    assert f.generate(tmp_path,out,Difficulty())
+    manifest=read_manifest(out)
+    assert all(r["difficulty"]==canonical for r in manifest["accepted"])
+    for a in manifest["attempts"]:
+        if label!=canonical:
+            assert a["difficulty_normalization"]=={"reported":label,"canonical":canonical}
+        else:
+            assert "difficulty_normalization" not in a
+
+@pytest.mark.parametrize("label",["expert",None,7])
+def test_unknown_difficulty_stays_strict(label):
+    raw={**spec_for(next(iter(f.FAMILIES))).model_dump(),"difficulty":label}
+    entry={}
+    with pytest.raises(ValueError):
+        Spec.model_validate(f.normalize_difficulty(raw,entry))
+    assert entry=={}
+
+def test_rejected_candidate_feedback_and_progress(tmp_path,monkeypatch,orchestration):
+    prompts=[]
+    events=[]
+    class Feedback(Generator):
+        def generate(self,role,prompt,budget):
+            prompts.append(prompt)
+            return super().generate(role,prompt,budget)
+    reviews=[]
+    def review(*args):
+        reviews.append(1)
+        return {"verdict":"existing" if len(reviews)==1 else "novel","rationale":"already exists"}
+    monkeypatch.setattr(f,"review_candidate",review)
+    out=tmp_path/"out"
+    assert f.generate(tmp_path,out,Feedback(),progress=lambda *a:events.append(a))
+    assert "Add alpha conversion" in prompts[1] and "already exists" in prompts[1]
+    assert read_manifest(out)["attempts"][0]["novelty_verdict"]=="existing"
+    assert ("requirements","running","Candidate 1/3 rejected at novelty: candidate_rejected") in events
