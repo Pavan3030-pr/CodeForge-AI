@@ -1166,3 +1166,42 @@ def test_rejected_candidate_feedback_and_progress(tmp_path,monkeypatch,orchestra
     assert "Add alpha conversion" in prompts[1] and "already exists" in prompts[1]
     assert read_manifest(out)["attempts"][0]["novelty_verdict"]=="existing"
     assert ("requirements","running","Candidate 1/3 rejected at novelty: candidate_rejected") in events
+
+@pytest.mark.parametrize("mode",["tokens","time","cancel"])
+def test_local_preflight_does_not_leave_pending_request(tmp_path,monkeypatch,mode):
+    from codeforge.competition.usage_journal import JournaledProvider,JOURNAL
+    from codeforge import provider as module
+    p=real_test_provider()
+    def no_network(*args,**kwargs): pytest.fail("network must not start")
+    monkeypatch.setattr(module,"build_opener",no_network)
+    def cancel(): raise RunCancelled("cancel")
+    budget=Budget(1 if mode=="tokens" else 10000,-1 if mode=="time" else 60,
+                  checkpoint=cancel if mode=="cancel" else None)
+    wrapper=JournaledProvider(p,tmp_path,[])
+    with pytest.raises(RunCancelled if mode=="cancel" else BudgetExceeded):
+        wrapper.generate("role","prompt",budget)
+    assert not wrapper.pending
+    assert json.loads((tmp_path/JOURNAL).read_text())["pending"] is False
+
+def test_status_reports_pending_without_releasing_it(tmp_path,live_parent,monkeypatch,capsys):
+    from codeforge.competition.usage_journal import JOURNAL,durable_write
+    previous,manifest,save=live_parent
+    manifest["usage_journal_version"]=1
+    save()
+    state={"version":1,"model":manifest["model"],"pending":True,"usage":manifest["provider_usage"],
+           "request":{"role":"review","failure":"provider_transport"}}
+    durable_write(previous/JOURNAL,state)
+    monkeypatch.setattr(sys,"argv",["codeforge","status","--run",str(previous)])
+    assert cli.main()==0
+    status=json.loads(capsys.readouterr().out)
+    assert status["pending"] and not status["usage_checkpoint_resolved"]
+    assert status["request"]["failure"]=="provider_transport"
+    assert json.loads((previous/JOURNAL).read_text())==state
+
+def test_cli_checkpoint_failure_is_controlled(monkeypatch,tmp_path,capsys):
+    from codeforge.competition.artifacts import ArtifactError
+    def blocked(*args): raise ArtifactError("Unresolved provider request")
+    monkeypatch.setattr(cli,"run_live",blocked)
+    monkeypatch.setattr(sys,"argv",["codeforge","generate","--source",str(tmp_path),"--out",str(tmp_path/"out")])
+    assert cli.main()==2
+    assert "CHECKPOINT_BLOCKED" in capsys.readouterr().err

@@ -226,6 +226,9 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 break
             except ProviderFailure as exc:
                 entry["reason"]=exc.category
+                if isinstance(provider,JournaledProvider) and provider.pending:
+                    record_attempt("provider_usage_unresolved")
+                    return False
                 record_attempt(exc.category)
                 if exc.category in {"provider_auth","provider_rate_limit","provider_transport","provider_quota","provider_cost_unverified","provider_usage_unresolved"}:
                     return False
