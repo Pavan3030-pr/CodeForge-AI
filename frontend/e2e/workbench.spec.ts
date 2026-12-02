@@ -124,3 +124,5 @@ test("family chart differentiates failure from missing attempts",async({page})=>
  await expect(overview.getByText("Record order · not chronological performance")).toBeVisible();
  await auditNewView(page);
 });
+
+ test("workspace brand links expose the full visible product name",async({page})=>{await page.goto("/#/workspace");await expect(page.locator(".sidebar-brand")).toHaveAccessibleName("CodeForge AI home");await expect(page.locator(".top-brand")).toHaveAccessibleName("CodeForge AI home");const visible=page.getByRole("link",{name:"CodeForge AI home",exact:true});await expect(visible).toBeVisible();await visible.click();await expect(page.getByRole("heading",{name:/Build better\s*coding tasks\.\s*Proven by execution\./i})).toBeVisible();});
