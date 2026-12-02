@@ -1,0 +1,159 @@
+"""TLS gateway integration with the actual loopback FastAPI backend.
+
+Requires nginx and openssl. Uses disposable secrets and a locally trusted
+self-signed certificate; no network provider calls or production credentials.
+"""
+import base64
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def request(host_port, path, *, tls=None, headers=None, method="GET", body=None):
+    cls = http.client.HTTPSConnection if tls else http.client.HTTPConnection
+    kwargs = {"context": tls} if tls else {}
+    conn = cls("localhost", host_port, timeout=8, **kwargs)
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        response = conn.getresponse()
+        return response.status, dict((k.lower(), v) for k, v in response.getheaders()), response.read()
+    finally:
+        conn.close()
+
+
+def wait_for(check, process):
+    for _ in range(100):
+        if process.poll() is not None:
+            raise RuntimeError("Test service exited before readiness")
+        try:
+            if check():
+                return
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(.1)
+    raise RuntimeError("Test service did not become ready")
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="codeforge-gateway-") as tmp:
+        root = Path(tmp)
+        web = root / "web"
+        web.mkdir()
+        (web / "index.html").write_text("<!doctype html><title>CodeForge gateway fixture</title>")
+        (web / ".env").write_text("private fixture")
+        cert, key = root / "cert.pem", root / "key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-days", "1", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=DNS:localhost", "-keyout", str(key),
+                        "-out", str(cert)], check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        password, token = secrets.token_urlsafe(24), secrets.token_urlsafe(32)
+        digest = subprocess.check_output(["openssl", "passwd", "-6", "-stdin"],
+                                         input=password+"\n", text=True).strip()
+        passwd = root / "operators.htpasswd"
+        passwd.write_text("operator:"+digest+"\n")
+        passwd.chmod(0o600)
+        auth_file = root / "authorization.conf"
+        auth_file.write_text('proxy_set_header Authorization "Bearer '+token+'";\n')
+        auth_file.chmod(0o600)
+        api_port, gateway_port = port(), port()
+        while gateway_port == api_port:
+            gateway_port = port()
+        origin = f"https://localhost:{gateway_port}"
+        template = (REPO / "deploy/nginx/codeforge.conf.example").read_text()
+        for original, replacement in {
+            "https://codeforge.example.com": origin,
+            "codeforge.example.com": "localhost",
+            "listen 443 ssl default_server;": f"listen 127.0.0.1:{gateway_port} ssl default_server;",
+            "/etc/codeforge/tls/fullchain.pem": str(cert),
+            "/etc/codeforge/tls/privkey.pem": str(key),
+            "/etc/codeforge/operators.htpasswd": str(passwd),
+            "/etc/codeforge/backend-authorization.conf": str(auth_file),
+            "/srv/codeforge/web": str(web),
+            "127.0.0.1:8000": f"127.0.0.1:{api_port}",
+        }.items():
+            template = template.replace(original, replacement)
+        site = root / "site.conf"
+        site.write_text(template)
+        conf = root / "nginx.conf"
+        conf.write_text(
+            "worker_processes 1;\nmaster_process off;\ndaemon off;\n"
+            f"pid {root}/nginx.pid;\nerror_log stderr warn;\nevents {{ worker_connections 128; }}\n"
+            "http {\ninclude /etc/nginx/mime.types;\n"
+            + "".join(f"{name}_temp_path {root}/{name};\n" for name in
+                      ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
+            + f"include {site};\n}}\n")
+        subprocess.run(["nginx", "-p", str(root), "-c", str(conf), "-t"], check=True)
+        env = {k:v for k,v in os.environ.items() if not k.startswith("CODEFORGE_")}
+        env.update(CODEFORGE_OPERATOR_TOKEN=token, CODEFORGE_PUBLIC_ORIGIN=origin,
+                   CODEFORGE_DB=str(root/"runs.sqlite3"), CODEFORGE_MODE="competition")
+        api = subprocess.Popen([sys.executable, "-m", "uvicorn", "codeforge.api:app",
+                                "--host", "127.0.0.1", "--port", str(api_port),
+                                "--no-access-log"], cwd=REPO/"backend", env=env)
+        gateway = None
+        try:
+            wait_for(lambda: request(api_port,"/api/v1/health")[0]==401, api)
+            gateway = subprocess.Popen(["nginx", "-p", str(root), "-c", str(conf)])
+            tls = ssl.create_default_context(cafile=str(cert))
+            wait_for(lambda: request(gateway_port,"/",tls=tls)[0]==401, gateway)
+            basic = {"Authorization":"Basic "+base64.b64encode(
+                ("operator:"+password).encode()).decode()}
+            def get(path, **kwargs):
+                return request(gateway_port,path,tls=tls,**kwargs)
+            status, headers, _ = get("/")
+            assert status == 401 and headers["www-authenticate"].startswith("Basic")
+            assert get("/api/v1/health")[0] == 401
+            assert get("/",headers={"Authorization":"Basic "+base64.b64encode(b"operator:wrong").decode()})[0] == 401
+            status, headers, body = get("/",headers=basic)
+            assert status == 200 and b"CodeForge gateway fixture" in body
+            assert headers["cache-control"] == "no-store"
+            assert headers["x-content-type-options"] == "nosniff"
+            assert headers["x-frame-options"] == "DENY"
+            assert "frame-ancestors 'none'" in headers["content-security-policy"]
+            assert "max-age=" in headers["strict-transport-security"]
+            status, headers, body = get("/api/v1/health",headers=basic)
+            assert status == 200 and json.loads(body)["mode"] == "competition"
+            assert len(headers["x-request-id"]) == 32 and token.encode() not in body
+            assert get("/api/v1/metrics",headers=basic)[0] == 200
+            assert get("/api/v1/runs",method="POST",headers={**basic,"Origin":origin,
+                       "Content-Type":"application/json"},body=b"{}")[0] == 422
+            assert get("/api/v1/runs",method="POST",headers=basic,body=b"{}")[0] == 403
+            assert get("/api/v1/runs",method="POST",headers={**basic,"Origin":"https://evil.example"},
+                       body=b"{}")[0] == 403
+            assert get("/api/v1/runs",method="POST",headers={**basic,"Origin":origin},
+                       body=b"x"*16385)[0] == 413
+            assert get("/api/v1/runs",method="DELETE",headers=basic)[0] == 403
+            assert get("/docs",headers=basic)[0] == 404
+            assert get("/api/unknown",headers=basic)[0] == 404
+            assert get("/.env",headers=basic)[0] == 403
+            assert get("/",headers={**basic,"Host":"evil.example"})[0] == 421
+            print("PRODUCTION_GATEWAY_VERIFIED tls=true authentication=true private_api=true origin_enforced=true body_limit=true security_headers=true")
+        finally:
+            for process in (gateway, api):
+                if process is not None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+
+
+if __name__ == "__main__":
+    main()

@@ -43,3 +43,5 @@ For the production gateway boundary, see [release and deployment guidance](docs/
 The authenticated `/api/v1/readiness` route checks local host prerequisites without calling AI providers. See the release guide for SQLite snapshot and restore instructions.
 
 The protected `/api/v1/metrics` endpoint and structured request/run logs support host monitoring without exposing provider secrets. See the release guide for logging boundaries.
+
+For protected HTTPS deployment, see the [production gateway guide](deploy/README.md).
