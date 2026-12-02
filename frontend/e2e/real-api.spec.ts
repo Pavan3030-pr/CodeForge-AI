@@ -27,7 +27,16 @@ test("real FastAPI serves five independently executed Harbor fixture packages",a
  await page.getByRole("button",{name:"Inspect",exact:true}).first().click();
  await page.getByRole("button",{name:"Verify passport"}).click();
  await expect(page.getByText("Package verified by backend · Harbor 0.25.0")).toBeVisible();
- await expect(page.getByText("Requirement traceability",{exact:true})).toBeVisible();
+ await expect(page.getByRole("heading",{name:"Requirement-to-test map",exact:true})).toBeVisible();
+ const trace=page.getByRole("region",{name:"Requirement traceability map"});
+ const matrix=page.getByRole("region",{name:"Mutation detection matrix"});
+ await expect(trace.getByText("NOP failed / Oracle passed",{exact:true}).first()).toBeVisible();
+ await expect(matrix.getByRole("cell",{name:"Detected",exact:true}).first()).toBeVisible();
+ await expect(matrix.getByRole("columnheader",{name:"Variant 3",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"R1",exact:true}).click();
+ await expect(trace.getByRole("row")).toHaveCount(2);
+ await expect(matrix.getByRole("cell",{name:"Detected",exact:true}).first()).toBeVisible();
+ await page.getByRole("button",{name:"All requirements",exact:true}).click();
  await expect(page.getByRole("button",{name:"Download Harbor ZIP"})).toBeEnabled();
  await expect(page.locator(".source-bar")).toContainText(id);
 });
