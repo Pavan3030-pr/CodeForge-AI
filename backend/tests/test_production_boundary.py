@@ -111,3 +111,53 @@ def test_local_api_still_allows_local_origin_and_no_origin(tmp_path,monkeypatch)
         assert c.get("/api/v1/health",headers={"Origin":"http://localhost:5173"}).status_code==200
         assert c.post("/api/v1/runs",json={}).status_code==422
         assert c.get("/docs").status_code==200
+
+def test_failed_authentication_budget_does_not_lock_valid_operator(tmp_path,monkeypatch):
+    token="a"*32
+    monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN",token)
+    with TestClient(create_app(tmp_path/"db"),base_url="http://localhost:8000") as c:
+        for _ in range(12):
+            assert c.get("/api/v1/health").status_code==401
+        r=c.get("/api/v1/runs",headers={"Authorization":"Bearer wrong"})
+        assert r.status_code==429 and r.headers["retry-after"]=="60"
+        assert c.get("/api/v1/health",headers={"Authorization":"Bearer "+token}).status_code==200
+
+def test_authentication_failure_window_expires():
+    from codeforge.boundary import AuthenticationFailures
+    clock=[0]
+    limiter=AuthenticationFailures(limit=2,window=60,clock=lambda:clock[0])
+    assert limiter.allow_failure() and limiter.allow_failure()
+    assert not limiter.allow_failure()
+    clock[0]=59
+    assert not limiter.allow_failure()
+    clock[0]=60
+    assert limiter.allow_failure()
+
+@pytest.mark.parametrize("target",["run","output","manifest"])
+def test_api_refuses_symlinked_artifact_ancestors(tmp_path,target):
+    from codeforge.store import Store
+    db=tmp_path/"db"
+    ident="a"*32
+    store=Store(db)
+    store.create(ident,mode="competition")
+    store.update(ident,status="failed")
+    root=tmp_path/"competition-runs"
+    root.mkdir()
+    outside=tmp_path/"outside"
+    outside.mkdir()
+    (outside/"manifest.json").write_text("private")
+    if target=="run":
+        (outside/"output").mkdir()
+        (outside/"output/manifest.json").write_text("private")
+        (root/ident).symlink_to(outside,target_is_directory=True)
+    else:
+        (root/ident).mkdir()
+        if target=="output":
+            (root/ident/"output").symlink_to(outside,target_is_directory=True)
+        else:
+            (root/ident/"output").mkdir()
+            (root/ident/"output/manifest.json").symlink_to(outside/"manifest.json")
+    with TestClient(create_app(db),base_url="http://localhost:8000") as c:
+        r=c.get(f"/api/v1/runs/{ident}/report")
+        assert r.status_code==409 and r.json()["detail"]=="Unsafe competition evidence path"
+        assert "private" not in r.text

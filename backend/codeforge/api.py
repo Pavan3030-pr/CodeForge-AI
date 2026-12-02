@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import RunConfig
-from .boundary import BodyLimit, allowed_origins
+from .boundary import BodyLimit, allowed_origins, AuthenticationFailures
 from .operations import readiness, provider_ready
 from .telemetry import Metrics, RequestTelemetry
 from .pipeline import Pipeline
@@ -38,6 +38,7 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
     if selected not in {"competition","development"}:
         raise ValueError("Invalid CODEFORGE_MODE")
     metrics=Metrics()
+    auth_failures=AuthenticationFailures()
     capacity=threading.BoundedSemaphore(2)
     pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="codeforge")
 
@@ -73,6 +74,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         if operator_token and (len(auth_headers)!=1 or not secrets.compare_digest(
             auth_headers[0].encode("utf-8"),("Bearer "+operator_token).encode("utf-8")
         )):
+            if not auth_failures.allow_failure():
+                return JSONResponse({"detail":"Too many invalid credentials"},status_code=429,headers={"Retry-After":"60"})
             return JSONResponse({"detail":"Operator authorization required"},status_code=401,
                                 headers={"WWW-Authenticate":"Bearer","Cache-Control":"no-store"})
         response=await call_next(request)
@@ -115,8 +118,12 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
             raise HTTPException(409,"Not a competition run")
         if state["status"] not in TERMINAL:
             raise HTTPException(409,"Run is still active")
-        out=root/run_id/"output"
-        if not (out/"manifest.json").is_file():
+        try:
+            out=artifacts.safe_child(root,run_id+"/output")
+            manifest=artifacts.safe_child(out,"manifest.json")
+        except artifacts.ArtifactError:
+            raise HTTPException(409,"Unsafe competition evidence path") from None
+        if not manifest.is_file():
             raise HTTPException(409,"Competition evidence unavailable")
         return out
 

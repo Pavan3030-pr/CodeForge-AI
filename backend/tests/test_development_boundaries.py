@@ -97,7 +97,14 @@ def test_sandbox_error_contract(tmp_path,monkeypatch,mode,reason):
     selector.__exit__=Mock(return_value=False)
     selector.select.return_value=[] if mode=="timeout" else [object()]
     monkeypatch.setattr(sb.selectors,"DefaultSelector",lambda:selector)
-    monkeypatch.setattr(sb.subprocess,"Popen",lambda *a,**kw:child)
+    monkeypatch.setenv("CODEFORGE_AI_KEY","private-key")
+    monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN","private-token")
+    monkeypatch.setenv("DOCKER_CONTEXT","fixture-context")
+    def start(*args,**kwargs):
+        assert "CODEFORGE_AI_KEY" not in kwargs["env"] and "CODEFORGE_OPERATOR_TOKEN" not in kwargs["env"]
+        assert kwargs["env"]["DOCKER_CONTEXT"]=="fixture-context"
+        return child
+    monkeypatch.setattr(sb.subprocess,"Popen",start)
     if mode=="stream_large":
         chunks=iter([b"x"*(1024*1024+1)])
     else:
@@ -107,6 +114,8 @@ def test_sandbox_error_contract(tmp_path,monkeypatch,mode,reason):
     if mode=="counts": counts["tests"]=-1
     if mode=="skips": counts["skipped"]=1
     def run(args,**kwargs):
+        assert "CODEFORGE_AI_KEY" not in kwargs["env"] and "CODEFORGE_OPERATOR_TOKEN" not in kwargs["env"]
+        assert kwargs["env"]["DOCKER_CONTEXT"]=="fixture-context"
         if "rm" in args:
             if mode=="cleanup": raise OSError("cleanup error")
             return SimpleNamespace(stdout=b"",stderr=b"")

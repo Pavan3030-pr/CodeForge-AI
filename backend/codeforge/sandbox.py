@@ -38,10 +38,14 @@ class DockerSandbox:
                "--user", "65534:65534", "--ulimit", "nofile=128:128", "--tmpfs", "/tmp:rw,noexec,nosuid,size=32m",
                "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=1", "--log-opt", "compress=false", "--mount", f"type=bind,source={root.resolve()},target=/workspace,readonly",
                self.image, directory]
+        # Docker CLI and credential helpers must not inherit API/operator secrets.
+        env = {k:v for k,v in os.environ.items() if k in {
+            "PATH","HOME","USER","LANG","LC_ALL","TMPDIR","DOCKER_CONFIG",
+            "DOCKER_HOST","DOCKER_CONTEXT","DOCKER_TLS_VERIFY","DOCKER_CERT_PATH","XDG_RUNTIME_DIR"}}
         proc = None
         try:
             deadline = time.monotonic() + budget.seconds(45)
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
             if proc.stdout is None:
                 return Result(detail="Sandbox output pipe unavailable")
             output = bytearray()
@@ -61,7 +65,7 @@ class DockerSandbox:
             # Retain the stopped container until its separate stdout/stderr logs are read.
             # Attached streams can interleave or lose their last frame at container exit.
             logs = subprocess.run(["docker", "logs", name], capture_output=True,
-                                  timeout=budget.seconds(10), check=True)
+                                  timeout=budget.seconds(10), check=True, env=env)
             if len(logs.stdout) + len(logs.stderr) > 1024 * 1024:
                 return Result(detail="Sandbox output exceeded 1 MiB")
             tail = logs.stdout.decode("utf-8", errors="replace")
@@ -87,6 +91,6 @@ class DockerSandbox:
                 if proc.stdout is not None:
                     proc.stdout.close()
                 try:
-                    subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10)
+                    subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10, env=env)
                 except (OSError, subprocess.SubprocessError):
                     pass

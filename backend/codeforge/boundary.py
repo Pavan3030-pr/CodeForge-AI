@@ -1,5 +1,8 @@
 """Private API request boundary for a trusted single-operator gateway."""
 import asyncio
+from collections import deque
+import threading
+import time
 import re
 from urllib.parse import urlsplit
 from starlette.responses import JSONResponse
@@ -74,3 +77,21 @@ class BodyLimit:
             delivered=True
             return {"type":"http.request","body":bytes(data),"more_body":False}
         await self.app(scope,replay,send)
+
+class AuthenticationFailures:
+    """Bound failed-token responses globally; valid credentials never lock out."""
+    def __init__(self, limit=12, window=60, clock=time.monotonic):
+        self.events=deque(maxlen=limit)
+        self.window=window
+        self.clock=clock
+        self.lock=threading.Lock()
+
+    def allow_failure(self):
+        with self.lock:
+            now=self.clock()
+            while self.events and now-self.events[0]>=self.window:
+                self.events.popleft()
+            if len(self.events)==self.events.maxlen:
+                return False
+            self.events.append(now)
+            return True
