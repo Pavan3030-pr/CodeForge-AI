@@ -161,3 +161,55 @@ def test_api_refuses_symlinked_artifact_ancestors(tmp_path,target):
         r=c.get(f"/api/v1/runs/{ident}/report")
         assert r.status_code==409 and r.json()["detail"]=="Unsafe competition evidence path"
         assert "private" not in r.text
+
+def test_production_run_refuses_low_disk_before_engine(tmp_path,monkeypatch):
+    from codeforge import api
+    from test_competition_api import competition_config
+    token="a"*32
+    origin="https://example.com"
+    monkeypatch.setenv("CODEFORGE_PUBLIC_ORIGIN",origin)
+    monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN",token)
+    monkeypatch.setattr(api,"run_storage_ready",lambda _:False)
+    def forbidden(): pytest.fail("engine created with insufficient storage")
+    with TestClient(create_app(tmp_path/"db",competition_factory=forbidden),base_url="http://localhost:8000") as c:
+        headers={"Authorization":"Bearer "+token,"Origin":origin}
+        r=c.post("/api/v1/runs",json=competition_config(),headers=headers)
+        assert r.status_code==503 and "storage" in r.json()["detail"]
+        assert c.get("/api/v1/runs",headers=headers).json()["runs"]==[]
+    monkeypatch.setattr(api,"run_storage_ready",lambda _:True)
+    def unavailable(): raise RuntimeError("fixture")
+    with TestClient(create_app(tmp_path/"db2",competition_factory=unavailable),base_url="http://localhost:8000") as c:
+        assert c.post("/api/v1/runs",json=competition_config(),headers=headers).json()["detail"]=="Backend provider configuration unavailable"
+
+def test_evidence_verification_concurrency_and_release(tmp_path,monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from codeforge import api
+    from codeforge.store import Store
+    ident="b"*32
+    db=tmp_path/"db"
+    store=Store(db)
+    store.create(ident,mode="competition")
+    store.update(ident,status="failed")
+    out=tmp_path/"competition-runs"/ident/"output"
+    out.mkdir(parents=True)
+    (out/"manifest.json").write_text("{}")
+    entered=threading.Event()
+    release=threading.Event()
+    def report(_):
+        entered.set()
+        assert release.wait(5)
+        return {"verified":0}
+    monkeypatch.setattr(api.artifacts,"report",report)
+    with TestClient(create_app(db),base_url="http://localhost:8000") as c:
+        path=f"/api/v1/runs/{ident}/report"
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first=pool.submit(c.get,path)
+            try:
+                assert entered.wait(3)
+                denied=c.get(path)
+                assert denied.status_code==429 and denied.headers["retry-after"]=="2"
+            finally:
+                release.set()
+            assert first.result(timeout=5).status_code==200
+        assert c.get(path).status_code==200

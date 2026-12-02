@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import RunConfig
 from .boundary import BodyLimit, allowed_origins, AuthenticationFailures
-from .operations import readiness, provider_ready
+from .operations import readiness, provider_ready, run_storage_ready
 from .telemetry import Metrics, RequestTelemetry
 from .pipeline import Pipeline
 from .provider import ChatProvider
@@ -40,6 +40,7 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
     metrics=Metrics()
     auth_failures=AuthenticationFailures()
     capacity=threading.BoundedSemaphore(2)
+    evidence_capacity=threading.BoundedSemaphore(1)
     pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="codeforge")
 
     @asynccontextmanager
@@ -166,6 +167,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
                 validate_config(config)
             except ValueError as exc:
                 raise HTTPException(422,str(exc)) from None
+        if public_origin and not run_storage_ready(root):
+            raise HTTPException(503,"Insufficient execution storage; operator intervention required")
         try:
             engine=(competition_factory() if competition_factory else CompetitionService()) if selected=="competition" else (
                 pipeline_factory() if pipeline_factory else Pipeline(ChatProvider.from_env(),DockerSandbox()))
@@ -224,7 +227,7 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
             raise HTTPException(409,"Only interrupted competition runs can be resumed")
         out=run_output(run_id)
         try:
-            audit=artifacts.report(out)
+            audit=bounded_evidence(artifacts.report,out)
             if audit["verified"]==0 or audit["verified"]!=audit["accepted"]:
                 raise ValueError("No valid task checkpoints")
         except (OSError,ValueError,KeyError,TypeError,AttributeError):
@@ -237,17 +240,25 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         if state.get("mode")=="competition":
             out=run_output(run_id)
             try:
-                return artifacts.evidence(out,run_id)
+                return bounded_evidence(artifacts.evidence,out,run_id)
             except (OSError,ValueError,KeyError,TypeError):
                 raise HTTPException(409,"Stored evidence failed verification") from None
         if saved is None:
             raise HTTPException(409,"Evidence unavailable; inspect run status")
         return saved
 
+    def bounded_evidence(fn,*args):
+        if not evidence_capacity.acquire(blocking=False):
+            raise HTTPException(429,"Evidence verification busy",headers={"Retry-After":"2"})
+        try:
+            return fn(*args)
+        finally:
+            evidence_capacity.release()
+
     def read_artifact(run_id,fn,*args):
         out=run_output(run_id)
         try:
-            return fn(out,*args)
+            return bounded_evidence(fn,out,*args)
         except KeyError:
             raise HTTPException(404,"Requested task or artifact unavailable") from None
         except (OSError,ValueError,TypeError,AttributeError):

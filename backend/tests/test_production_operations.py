@@ -127,3 +127,12 @@ def test_integrity_failure_does_not_publish(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="integrity"):
         o.backup_database(source,tmp_path/"backup")
     assert not (tmp_path/"backup").exists()
+
+def test_run_storage_admission(tmp_path,monkeypatch):
+    monkeypatch.setattr(o.shutil,"disk_usage",lambda _:SimpleNamespace(free=o.RUN_MIN_FREE_BYTES))
+    assert o.run_storage_ready(tmp_path)
+    monkeypatch.setattr(o.shutil,"disk_usage",lambda _:SimpleNamespace(free=o.RUN_MIN_FREE_BYTES-1))
+    assert not o.run_storage_ready(tmp_path)
+    def missing(_): raise OSError("missing")
+    monkeypatch.setattr(o.shutil,"disk_usage",missing)
+    assert not o.run_storage_ready(tmp_path)

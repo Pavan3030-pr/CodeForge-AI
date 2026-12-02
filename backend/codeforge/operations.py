@@ -13,6 +13,14 @@ from .competition.baseline import HARBOR_VERSION
 from .provider import ChatProvider
 
 MIN_FREE_BYTES=1024**3
+RUN_MIN_FREE_BYTES=10*1024**3
+
+def run_storage_ready(root):
+    # Reserve space before scheduling expensive Docker/Harbor work. Not a disk quota.
+    try:
+        return shutil.disk_usage(root).free>=RUN_MIN_FREE_BYTES
+    except OSError:
+        return False
 
 def read_only(path):
     return sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=2)
