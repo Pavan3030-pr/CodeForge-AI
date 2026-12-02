@@ -5,8 +5,8 @@ import type {RunConfig} from "../features/pipeline/model";
 export type RunReceipt={runId:string};
 export type Health={status:"ok";mode:"competition"|"development";providerConfigured:boolean;adapter:string};
 async function response(path:string,init?:RequestInit,accept="application/json"){
- const res=await fetch("/api/v1"+path,{...init,headers:{"Accept":accept,...(init?.body?{"Content-Type":"application/json"}:{})},signal:AbortSignal.timeout(15000)});
- if(!res.ok){let detail="";if(res.headers.get("content-type")?.includes("application/json")){try{const data=await res.json();if(record(data)&&typeof data.detail==="string")detail=" "+data.detail.slice(0,300);}catch{/* Preserve HTTP status. */}}throw new Error("Backend returned HTTP "+res.status+"."+detail);}
+ const res=await fetch("/api/v1"+path,{...init,credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Accept":accept,...(init?.body?{"Content-Type":"application/json"}:{})},signal:AbortSignal.timeout(15000)});
+ if(!res.ok){let detail="";if(res.headers.get("content-type")?.includes("application/json")){try{const data=await res.json();if(record(data)&&typeof data.detail==="string")detail=" "+data.detail.slice(0,300);}catch{/* Preserve HTTP status. */}}const hint=res.status===401?" Authenticate through the private gateway.":res.status===403?" Check the configured HTTPS origin and access permissions.":res.status===429?" The backend is busy; retry manually after the current operation.":res.status===503?" Check backend readiness before retrying.":"";throw new Error("Backend returned HTTP "+res.status+"."+detail+hint);}
  return res;
 }
 async function request(path:string,init?:RequestInit):Promise<unknown>{

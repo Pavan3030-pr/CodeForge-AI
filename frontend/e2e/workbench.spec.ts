@@ -237,3 +237,14 @@ test("landing hydrates the real example and preserves navigation without React e
  await expect(page.getByRole("button",{name:"Requirements",exact:true})).toHaveAttribute("aria-pressed","true");
  expect(errors).toEqual([]);
 });
+
+ test("execution cockpit reports only observed stages and keeps recovery context",async({page})=>{
+  await page.route("**/api/v1/runs",r=>r.fulfill({json:{runId:"cockpit-run"}}));
+  await page.route("**/api/v1/runs/cockpit-run",r=>r.fulfill({json:{runId:"cockpit-run",status:"running",stages:[{name:"repository",status:"passed",detail:"Pinned source"},{name:"requirements",status:"running",detail:"Screening candidate"}]}}));
+  await page.goto("/#/factory");await page.getByLabel("Authorize this run and its provider budget").check();await page.getByRole("button",{name:"Start run"}).click();
+  const monitor=page.getByRole("region",{name:"Execution monitor"});await expect(monitor.getByText("Not checked",{exact:true})).toBeVisible();
+  await monitor.getByRole("button",{name:"Refresh status"}).click();await expect(monitor.getByRole("progressbar",{name:"Passed execution stages"})).toHaveAttribute("value","1");
+  await expect(monitor.getByText("1 / 6",{exact:true})).toBeVisible();await expect(monitor.getByText("Screening candidate",{exact:true})).toBeVisible();
+  await page.route("**/api/v1/runs/cockpit-run",r=>r.fulfill({status:429,json:{}}));await monitor.getByRole("button",{name:"Refresh status"}).click();
+  await expect(monitor.getByRole("alert")).toContainText("HTTP 429");await expect(monitor.getByText("1 / 6",{exact:true})).toBeVisible();await expect(page.getByRole("button",{name:"Fetch evidence"})).toBeEnabled();
+ });
