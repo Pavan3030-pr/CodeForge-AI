@@ -24,3 +24,15 @@ test("WCAG A/AA automated accessibility sweep",async({page},testInfo)=>{
  await testInfo.attach("axe-results",{body:JSON.stringify(findings,null,2),contentType:"application/json"});
  expect(findings,JSON.stringify(findings,null,2)).toEqual([]);
 });
+
+// Regression for the Lighthouse heading-order audit on shared empty states.
+test("empty evidence views preserve the heading hierarchy",async({page})=>{
+ for(const route of ["inspector","diversity","reports","exports","benchmarks"]){
+  await page.goto("/#/"+route);
+  const main=page.locator(`main[data-route="${route}"]`);
+  await expect(main.getByRole("heading",{level:1})).toBeVisible();
+  await expect(main.locator(".evidence-empty").getByRole("heading",{level:2})).toBeVisible();
+  const result=await new AxeBuilder({page}).withRules(["heading-order"]).analyze();
+  expect(result.violations,route).toEqual([]);
+ }
+});

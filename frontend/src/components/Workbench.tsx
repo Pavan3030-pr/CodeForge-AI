@@ -2,7 +2,7 @@ import type {ReactNode} from "react";
 import {eligible,type Task} from "../features/evidence/model";
 import {FileSearch,Upload,ShieldCheck,ShieldAlert} from "lucide-react";
 export function Heading({kicker,title,description,action}:{kicker:string;title:string;description:string;action?:ReactNode}){return <header className="work-heading"><div className="page-heading"><p className="eyebrow">{kicker}</p><h1>{title}</h1><p>{description}</p></div>{action}</header>;}
-export function Empty({title,description}:{title:string;description:string}){return <div className="empty evidence-empty"><FileSearch size={34} strokeWidth={1.4}/><h3>{title}</h3><p>{description}</p><a href="#/validation" className="button secondary"><Upload size={16}/> Import evidence</a></div>;}
+export function Empty({title,description}:{title:string;description:string}){return <div className="empty evidence-empty"><FileSearch size={34} strokeWidth={1.4}/><h2>{title}</h2><p>{description}</p><a href="#/validation" className="button secondary"><Upload size={16}/> Import evidence</a></div>;}
 export function Status({value}:{value:string}){return <span className={"status status-"+value}>{value.replaceAll("_"," ")}</span>;}
 export function Meter({value,label}:{value:number;label:string}){return <div className="meter"><div className="meter-label"><span>{label}</span><strong>{value.toFixed(1)}%</strong></div><div className="meter-track" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.max(0,Math.min(100,value))}><span style={{width:Math.max(0,Math.min(100,value))+"%"}}/></div></div>;}
 
