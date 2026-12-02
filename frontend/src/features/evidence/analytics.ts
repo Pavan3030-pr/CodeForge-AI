@@ -8,6 +8,7 @@ const count=(v:unknown):v is number=>amount(v)&&Number.isSafeInteger(v);
 function trialFeature(v:unknown){
  if(!record(v)||!record(v.feature)||!strings(v.feature.ids)||!strings(v.feature.passed)||!strings(v.feature.failed))return null;
  const ids=v.feature.ids,passed=v.feature.passed,failed=v.feature.failed;
+ if(["invalid","skipped","nonassertion"].some(k=>Object.hasOwn(v.feature as Record<string,unknown>,k)&&(!Array.isArray((v.feature as Record<string,unknown>)[k])||((v.feature as Record<string,unknown>)[k] as unknown[]).length>0)))return null;
  if(passed.some(t=>!ids.includes(t)||failed.includes(t))||failed.some(t=>!ids.includes(t))||passed.length+failed.length!==ids.length)return null;
  return {ids,passed,failed};
 }

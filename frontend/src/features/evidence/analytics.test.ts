@@ -11,6 +11,8 @@ describe("evidence analytics",()=>{
  });
  it("does not invent matrix cells for old or inconsistent evidence",()=>{
   expect(mutationMatrix({...p,oracle:{reward:1}})).toBeNull();
+  expect(mutationMatrix({...p,oracle:{reward:1,feature:{...feat(["a","b"],[]).feature,invalid:["a"]}}})).toBeNull();
+  expect(mutationMatrix({...p,oracle:{reward:1,feature:{...feat(["a","b"],[]).feature,skipped:[]}}})).not.toBeNull();
   expect(mutationMatrix({...p,mutations:[{killed:true}]})).toBeNull();
   expect(mutationMatrix({...p,traceability:p.traceability.slice(0,1)})).toBeNull();
   expect(traceMatrix({...p,traceability:[]}).requirements.every(r=>!r.verified)).toBe(true);
