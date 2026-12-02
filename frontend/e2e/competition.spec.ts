@@ -59,8 +59,7 @@ test("benchmark import rejects a different generation with identical task IDs",a
  await expect(page.getByRole("heading",{name:"solver-a"})).toBeVisible();
  const efficiency=page.getByRole("region",{name:"Model efficiency"});
  await expect(efficiency.getByRole("cell",{name:"800",exact:true})).toHaveCount(2);
- await expect(efficiency.getByText("Unavailable",{exact:true})).toBeVisible();
- await expect(efficiency.getByText("0/1 costs recorded",{exact:true})).toBeVisible();
+ await expect(efficiency.getByRole("cell",{name:"Unavailable 0/1 costs recorded",exact:true})).toBeVisible();
  await page.getByLabel("Import benchmark JSON").setInputFiles({name:"invalid.json",mimeType:"application/json",buffer:Buffer.from("{}")});
  await expect(page.getByRole("alert")).toBeVisible();
  await expect(page.getByRole("heading",{name:"solver-a"})).toHaveCount(0);
