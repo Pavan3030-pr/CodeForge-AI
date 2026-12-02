@@ -41,3 +41,5 @@ Backend CI enforces 100% line and branch coverage. Frontend CI checks production
 For the production gateway boundary, see [release and deployment guidance](docs/RELEASE_GATE.md). Keep Harbor execution on a private trusted Docker-capable host.
 
 The authenticated `/api/v1/readiness` route checks local host prerequisites without calling AI providers. See the release guide for SQLite snapshot and restore instructions.
+
+The protected `/api/v1/metrics` endpoint and structured request/run logs support host monitoring without exposing provider secrets. See the release guide for logging boundaries.

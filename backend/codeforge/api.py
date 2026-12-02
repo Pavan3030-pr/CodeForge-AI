@@ -12,6 +12,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .contracts import RunConfig
 from .boundary import BodyLimit, allowed_origins
 from .operations import readiness
+from .telemetry import Metrics, RequestTelemetry
 from .pipeline import Pipeline
 from .provider import ChatProvider
 from .sandbox import DockerSandbox
@@ -34,6 +35,7 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
     selected=mode or ("development" if pipeline_factory else os.getenv("CODEFORGE_MODE","competition"))
     if selected not in {"competition","development"}:
         raise ValueError("Invalid CODEFORGE_MODE")
+    metrics=Metrics()
     capacity=threading.BoundedSemaphore(2)
     pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="codeforge")
 
@@ -63,6 +65,12 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         response.headers["Cache-Control"]="no-store"
         response.headers["X-Content-Type-Options"]="nosniff"
         return response
+
+    app.add_middleware(RequestTelemetry,metrics=metrics)
+
+    @app.get("/api/v1/metrics")
+    def monitoring():
+        return metrics.snapshot()
 
     @app.get("/api/v1/health")
     def health():
@@ -110,20 +118,25 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         try:
             checkpoint()
             store.update(run_id,status="running")
+            metrics.run("started",run_id)
             checkpoint()
             if selected=="competition":
                 complete,result=engine.execute(config,run_id,stage,checkpoint,root/run_id)
                 checkpoint()
-                store.update(run_id,status="completed" if complete else "failed",evidence=result,
+                state=store.update(run_id,status="completed" if complete else "failed",evidence=result,
                     reason="Five packages verified; independent submission review remains" if complete else "Incomplete competition run; retained evidence")
+                metrics.run(state["status"],run_id)
             else:
                 result=engine.execute(config,run_id,stage)
                 checkpoint()
-                store.update(run_id,status="completed",evidence=result)
+                state=store.update(run_id,status="completed",evidence=result)
+                metrics.run(state["status"],run_id)
         except RunCancelled:
-            store.update(run_id,status="cancelled",reason="Cancelled at safe boundary")
+            state=store.update(run_id,status="cancelled",reason="Cancelled at safe boundary")
+            metrics.run(state["status"],run_id)
         except Exception as exc:
-            store.update(run_id,status="failed",reason="Execution stopped ("+type(exc).__name__+"); inspect retained logs")
+            state=store.update(run_id,status="failed",reason="Execution stopped ("+type(exc).__name__+"); inspect retained logs")
+            metrics.run(state["status"],run_id)
         finally:
             capacity.release()
 
@@ -143,15 +156,18 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
                 raise HTTPException(409,"Checkpoint recovery is unavailable for this adapter")
             engine.resume_from=resume_from
         if not capacity.acquire(blocking=False):
+            metrics.run("queue_full")
             raise HTTPException(429,"Run queue is full")
         ident=uuid.uuid4().hex
         try:
             store.create(ident,config.model_dump(),selected,retry_of)
+            metrics.run("queued",ident)
             pool.submit(worker,ident,config,engine)
         except Exception:
             capacity.release()
             if store.read(ident):
                 store.update(ident,status="failed",reason="Unable to schedule run")
+            metrics.run("schedule_failed",ident)
             raise HTTPException(500,"Unable to schedule run") from None
         return {"runId":ident}
 
