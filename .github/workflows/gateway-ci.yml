@@ -36,3 +36,17 @@ jobs:
         run: python deploy/test_gateway.py
         env:
           CODEFORGE_REQUIRE_BUILD: '1'
+
+      - name: Test release and host preflight
+        run: python deploy/test_release_bundle.py
+      - name: Assemble and verify deployment bundle
+        run: |
+          python deploy/release_bundle.py build "release/codeforge-${GITHUB_SHA}.zip"
+          python deploy/release_bundle.py verify "release/codeforge-${GITHUB_SHA}.zip"
+          (cd release && sha256sum -c *.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: production-release-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14

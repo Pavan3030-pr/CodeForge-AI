@@ -45,3 +45,5 @@ The authenticated `/api/v1/readiness` route checks local host prerequisites with
 The protected `/api/v1/metrics` endpoint and structured request/run logs support host monitoring without exposing provider secrets. See the release guide for logging boundaries.
 
 For protected HTTPS deployment, see the [production gateway guide](deploy/README.md).
+
+Production gateway CI emits a checksummed deployment archive for the exact revision; see [verified release and host preflight](deploy/README.md#verified-deployment-bundle-and-host-preflight). This does not provision a cloud server.

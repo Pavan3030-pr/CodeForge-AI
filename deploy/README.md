@@ -37,3 +37,20 @@ Install the unit in `/etc/systemd/system/codeforge.service`, run `sudo systemctl
 Before upgrading, drain or cancel active runs, stop the service, snapshot the SQLite database and artifact tree together, then switch the release symlink and web build. Restart and verify. For rollback, stop the service before restoring a matching database/artifact snapshot and release; never run two releases against the same state. Set explicit VM resource quotas and disk monitoring. The systemd template, service permissions and actual recovery must still be verified on the chosen host. The CI launcher test uses a temporary state directory and tests fail-closed settings, duplicate-worker rejection, and compiled frontend delivery over HTTPS; it does not install a system service or launch live Harbor tasks.
 
 The frontend's public source explorer uses the GitHub API directly. The gateway CSP permits connections to the same origin and https://api.github.com only; provider endpoints and private backend tokens remain server-side.
+
+## Verified deployment bundle and host preflight
+
+Production gateway CI now builds and checks the same-revision frontend and backend release archive. Download the `production-release-<commit>` artifact from the successful gateway run on main. The inner ZIP contains the compiled frontend, committed backend source and Harbor lock, launcher, gateway/service templates, preflight and release verifier. It contains no credentials or generated competition evidence. Verify the downloaded archive with the adjacent checksum (`sha256sum -c *.sha256`) and inspect the manifest before extracting into an empty staging directory. From a trusted copy of this repository, `python deploy/release_bundle.py verify /path/to/codeforge-<commit>.zip` additionally checks file inventory and hashes. Checksums detect corruption, not a malicious replacement of both archive and checksum; obtain them from the trusted CI run.
+
+On a dedicated Linux VM, install Python 3.12, Git, Docker Engine with Compose, nginx, openssl and htpasswd using the OS/vendor instructions. Prefer x86_64 (the existing Linux integration CI architecture). ARM64 may be usable but the pinned base-image digest and full Harbor execution must be tested on that host. Recommended starting capacity: at least 2 CPUs, 4 GiB memory and 20 GiB free state/disk space; monitor Docker image storage separately. These are operational recommendations, not measured minimum capacity for every run. The VM must not share unrelated workloads or secrets.
+
+Copy the verified extracted backend/deploy release under `/opt/codeforge/releases/<commit>`, root-owned, and install its venv **at the final path** using Python 3.12 and the locked Harbor install commands from the README. Publish the extracted `frontend/dist` files as described above. Run the read-only preflight using the service account and its venv PATH, e.g.:
+
+```sh
+sudo -u codeforge env PATH=/opt/codeforge/current/backend/.venv/bin:/usr/local/bin:/usr/bin:/bin \
+  /opt/codeforge/current/backend/.venv/bin/python /opt/codeforge/current/deploy/host_preflight.py
+```
+
+The preflight checks Linux, architecture, Python, CPU, memory, writable persistent state and available space, Git, Docker, Compose and Harbor version. It checks free-model configuration only if available in its environment, never calls an AI model, and emits no secrets. Credentials are not needed for the first host preflight. The authenticated readiness endpoint separately checks the environment of the running worker. Successful preflight does not replace actual Harbor smoke execution, host TLS validation, firewall and backup/restore verification.
+
+Do not use a serverless function or an ephemeral free web service as the Harbor worker. An existing dedicated Linux VM is preferred; cloud free-tier VM capacity, hardware architecture, billing terms and availability must be confirmed before provisioning. No host has been created by this CI change.
