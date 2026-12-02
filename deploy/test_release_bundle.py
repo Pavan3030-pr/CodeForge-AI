@@ -9,9 +9,42 @@ from zipfile import ZipFile
 
 import host_preflight as host
 import release_bundle as bundle
+import purge_run
+import sqlite3
+import fcntl
+import os
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_offline_purge_is_explicit_and_scoped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            ident="a"*32
+            other="b"*32
+            db=state/"runs.sqlite3"
+            with sqlite3.connect(db) as con:
+                con.execute("CREATE TABLE runs(id TEXT PRIMARY KEY,state TEXT,evidence TEXT)")
+                con.executemany("INSERT INTO runs VALUES (?,?,NULL)",[(ident,json.dumps({"status":"failed"})),(other,json.dumps({"status":"running"}))])
+            root=state/"competition-runs"
+            for key in (ident,other):
+                (root/key).mkdir(parents=True)
+                (root/key/"data").write_text("fixture")
+            self.assertFalse(purge_run.purge(state,ident)["applied"])
+            self.assertTrue((root/ident/"data").exists())
+            with self.assertRaises(ValueError): purge_run.purge(state,other,True)
+            fd=os.open(state/".codeforge-worker.lock",os.O_RDWR)
+            try:
+                fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                with self.assertRaises(BlockingIOError): purge_run.purge(state,ident,True)
+            finally:
+                os.close(fd)
+            self.assertTrue(purge_run.purge(state,ident,True)["applied"])
+            self.assertFalse((root/ident).exists())
+            self.assertTrue((root/other/"data").exists())
+            with sqlite3.connect(db) as con:
+                self.assertEqual(con.execute("SELECT id FROM runs").fetchall(),[(other,)])
+            with self.assertRaises(ValueError): purge_run.purge(state,"../secret",True)
+
     def test_paths(self):
         for name in ("../secret", "/etc/passwd", "frontend/dist/../secret",
                      "frontend/dist/.env", "frontend/dist/a\\b", "backend/.env",

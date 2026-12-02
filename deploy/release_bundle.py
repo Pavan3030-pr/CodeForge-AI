@@ -12,7 +12,7 @@ SOURCES = ("README.md", "backend/codeforge", "backend/pyproject.toml",
            "backend/requirements-harbor.lock", "backend/scripts/backup_database.py",
            "deploy/README.md", "deploy/backend.env.example", "deploy/start_backend.py",
            "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example",
-           "deploy/host_preflight.py", "deploy/release_bundle.py")
+           "deploy/host_preflight.py", "deploy/release_bundle.py", "deploy/purge_run.py")
 MANIFEST = "release-manifest.json"
 MAX_BYTES = 100 * 1024 * 1024
 

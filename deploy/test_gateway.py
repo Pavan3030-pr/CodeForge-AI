@@ -117,6 +117,16 @@ def main():
             rejected=subprocess.run(launch,cwd=REPO/"backend",env={**env,**invalid},
                                     capture_output=True,timeout=10)
             assert rejected.returncode!=0 and token.encode() not in rejected.stderr
+        root.chmod(0o755)
+        rejected=subprocess.run(launch,cwd=REPO/"backend",env=env,capture_output=True,timeout=10)
+        assert rejected.returncode!=0 and b"mode 0700" in rejected.stderr
+        root.chmod(0o700)
+        db=root/"runs.sqlite3"
+        db.touch(mode=0o644)
+        db.chmod(0o644)
+        rejected=subprocess.run(launch,cwd=REPO/"backend",env=env,capture_output=True,timeout=10)
+        assert rejected.returncode!=0 and b"private regular files" in rejected.stderr
+        db.unlink()
         api = subprocess.Popen(launch,cwd=REPO/"backend",env=env)
         gateway = None
         try:
