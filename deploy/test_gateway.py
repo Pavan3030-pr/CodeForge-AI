@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
+import re
 import socket
 import ssl
 import subprocess
@@ -54,8 +56,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="codeforge-gateway-") as tmp:
         root = Path(tmp)
         web = root / "web"
-        web.mkdir()
-        (web / "index.html").write_text("<!doctype html><title>CodeForge gateway fixture</title>")
+        build=REPO/"frontend/dist"
+        if os.environ.get("CODEFORGE_REQUIRE_BUILD")=="1":
+            assert (build/"index.html").is_file(), "Production frontend build missing"
+        if (build/"index.html").is_file():
+            shutil.copytree(build,web)
+        else:
+            web.mkdir()
+            (web / "index.html").write_text("<!doctype html><title>CodeForge gateway fixture</title>")
         (web / ".env").write_text("private fixture")
         cert, key = root / "cert.pem", root / "key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -103,12 +111,18 @@ def main():
         env = {k:v for k,v in os.environ.items() if not k.startswith("CODEFORGE_")}
         env.update(CODEFORGE_OPERATOR_TOKEN=token, CODEFORGE_PUBLIC_ORIGIN=origin,
                    CODEFORGE_DB=str(root/"runs.sqlite3"), CODEFORGE_MODE="competition")
-        api = subprocess.Popen([sys.executable, "-m", "uvicorn", "codeforge.api:app",
-                                "--host", "127.0.0.1", "--port", str(api_port),
-                                "--no-access-log"], cwd=REPO/"backend", env=env)
+        launch=[sys.executable,str(REPO/"deploy/start_backend.py"),"--port",str(api_port)]
+        for invalid in ({"CODEFORGE_OPERATOR_TOKEN":""},{"CODEFORGE_PUBLIC_ORIGIN":"http://localhost"},
+                        {"CODEFORGE_DB":"relative.sqlite3"},{"CODEFORGE_MODE":"development"}):
+            rejected=subprocess.run(launch,cwd=REPO/"backend",env={**env,**invalid},
+                                    capture_output=True,timeout=10)
+            assert rejected.returncode!=0 and token.encode() not in rejected.stderr
+        api = subprocess.Popen(launch,cwd=REPO/"backend",env=env)
         gateway = None
         try:
             wait_for(lambda: request(api_port,"/api/v1/health")[0]==401, api)
+            duplicate=subprocess.run(launch,cwd=REPO/"backend",env=env,capture_output=True,timeout=10)
+            assert duplicate.returncode!=0 and b"Another production worker" in duplicate.stderr
             gateway = subprocess.Popen(["nginx", "-p", str(root), "-c", str(conf)])
             tls = ssl.create_default_context(cafile=str(cert))
             wait_for(lambda: request(gateway_port,"/",tls=tls)[0]==401, gateway)
@@ -121,7 +135,18 @@ def main():
             assert get("/api/v1/health")[0] == 401
             assert get("/",headers={"Authorization":"Basic "+base64.b64encode(b"operator:wrong").decode()})[0] == 401
             status, headers, body = get("/",headers=basic)
-            assert status == 200 and b"CodeForge gateway fixture" in body
+            assert status == 200 and b"CodeForge" in body
+            assert body==(web/"index.html").read_bytes()
+            if (build/"index.html").is_file():
+                assets=re.findall(rb'(?:src|href)="(/assets/[^"]+)"',body)
+                assert assets, "No compiled frontend assets"
+                for raw in assets:
+                    asset=raw.decode()
+                    assert get(asset)[0]==401
+                    code,asset_headers,content=get(asset,headers=basic)
+                    assert code==200 and content==(web/asset.lstrip("/")).read_bytes()
+                    assert "text/html" not in asset_headers["content-type"]
+                print("PRODUCTION_FRONTEND_ASSETS_VERIFIED",len(assets))
             assert headers["cache-control"] == "no-store"
             assert headers["x-content-type-options"] == "nosniff"
             assert headers["x-frame-options"] == "DENY"
@@ -143,6 +168,7 @@ def main():
             assert get("/api/unknown",headers=basic)[0] == 404
             assert get("/.env",headers=basic)[0] == 403
             assert get("/",headers={**basic,"Host":"evil.example"})[0] == 421
+            print("PRODUCTION_LAUNCHER_VERIFIED loopback=true single_worker_lock=true fail_closed=true")
             print("PRODUCTION_GATEWAY_VERIFIED tls=true authentication=true private_api=true origin_enforced=true body_limit=true security_headers=true")
         finally:
             for process in (gateway, api):

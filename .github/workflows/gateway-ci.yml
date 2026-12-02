@@ -2,9 +2,9 @@ name: Production gateway CI
 on:
   workflow_call:
   push:
-    paths: ['deploy/**', 'backend/**', '.github/workflows/gateway-ci.yml']
+    paths: ['deploy/**', 'backend/**', 'frontend/**', '.github/workflows/gateway-ci.yml']
   pull_request:
-    paths: ['deploy/**', 'backend/**', '.github/workflows/gateway-ci.yml']
+    paths: ['deploy/**', 'backend/**', 'frontend/**', '.github/workflows/gateway-ci.yml']
 permissions:
   contents: read
 jobs:
@@ -21,6 +21,12 @@ jobs:
       - name: Install locked backend dependencies
         working-directory: backend
         run: python -m pip install --require-hashes --no-deps -r requirements-test.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Build production frontend
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
       - name: Install gateway test tools
         run: |
           sudo apt-get update
@@ -28,3 +34,5 @@ jobs:
           nginx -v
       - name: Verify TLS gateway with actual API
         run: python deploy/test_gateway.py
+        env:
+          CODEFORGE_REQUIRE_BUILD: '1'

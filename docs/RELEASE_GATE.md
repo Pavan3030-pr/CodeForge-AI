@@ -1,8 +1,8 @@
-# Milestone 1–6 engineering release gate
+# Consolidated engineering release gate
 
 The consolidated GitHub Actions workflow runs the existing backend, source-grounded factory, frontend, reliability, five-package integration, candidate-draft and dependency audit workflows plus configuration regression tests, on one revision. The final job fails if any dependency fails, skips or is cancelled. Its JSON artifact identifies the commit and actual job conclusions; it does not claim a competition score or submission approval.
 
-Run **Milestone 1-6 engineering release gate** manually before a release, or on changes to its orchestration file. Ordinary component CI remains active. The gate never dispatches the paid live workflow or passes provider credentials to reusable jobs. Candidate preflight within the reusable job is presence-only and does not determine its engineering verdict.
+Run **Consolidated engineering release gate** manually before a release, or on changes to its orchestration file. Ordinary component CI remains active. The gate never dispatches the paid live workflow or passes provider credentials to reusable jobs. Candidate preflight within the reusable job is presence-only and does not determine its engineering verdict.
 
 ## Deployment-stage provider execution
 
@@ -57,3 +57,5 @@ The authenticated GET `/api/v1/metrics` endpoint returns fixed-cardinality proce
 
 ## Authenticated HTTPS gateway
 The [gateway deployment template](../deploy/README.md) provides a same-origin nginx frontend, separate browser authentication, private API token injection, POST origin enforcement and resource limits. Production gateway CI exercises TLS and authentication against the actual FastAPI service using disposable credentials. No host or live provider is configured by this template.
+
+The consolidated gate now includes the production HTTPS gateway and launcher contract, including the production frontend build. The systemd deployment template and persistent state layout are documented in deploy/README.md. The gate still uses disposable credentials only and does not claim a deployed production host.

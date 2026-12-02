@@ -1,0 +1,38 @@
+[Unit]
+Description=CodeForge private Harbor execution API
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=codeforge
+Group=codeforge
+# Docker group access is effectively root-equivalent. Dedicated trusted VM only.
+SupplementaryGroups=docker
+WorkingDirectory=/opt/codeforge/current/backend
+EnvironmentFile=/etc/codeforge/backend.env
+Environment=CODEFORGE_DB=/var/lib/codeforge/runs.sqlite3
+Environment=CODEFORGE_MODE=competition
+Environment=HOME=/var/lib/codeforge
+Environment=PATH=/opt/codeforge/current/backend/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=codeforge
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/codeforge/current/backend/.venv/bin/python /opt/codeforge/current/deploy/start_backend.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=150
+KillMode=mixed
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+# Harbor bind mounts must be visible to the host Docker daemon.
+PrivateTmp=false
+ReadWritePaths=/var/lib/codeforge /tmp
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

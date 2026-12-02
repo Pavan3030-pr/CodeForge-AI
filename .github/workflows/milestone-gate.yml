@@ -1,4 +1,4 @@
-name: Milestone 1-6 engineering release gate
+name: Consolidated engineering release gate
 on:
   workflow_dispatch:
   push:
@@ -23,6 +23,8 @@ jobs:
     uses: ./.github/workflows/candidate-drafts.yml
   supply:
     uses: ./.github/workflows/supply-chain-ci.yml
+  gateway:
+    uses: ./.github/workflows/gateway-ci.yml
   configuration-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -33,7 +35,7 @@ jobs:
       - run: python3 .github/scripts/test_live_config.py
   verdict:
     if: always()
-    needs: [backend, factory, frontend, engineering, integration, drafts, supply, configuration-tests]
+    needs: [backend, factory, frontend, engineering, integration, drafts, supply, gateway, configuration-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -46,7 +48,7 @@ jobs:
           import json, os
           from pathlib import Path
           needs = json.loads(os.environ["RESULTS"])
-          expected = {"backend", "factory", "frontend", "engineering", "integration", "drafts", "supply", "configuration-tests"}
+          expected = {"backend", "factory", "frontend", "engineering", "integration", "drafts", "supply", "gateway", "configuration-tests"}
           observed = {name: data["result"] for name, data in needs.items()}
           passed = set(observed) == expected and all(value == "success" for value in observed.values())
           report = {"revision": os.environ["REVISION"], "engineering_checks": observed,
