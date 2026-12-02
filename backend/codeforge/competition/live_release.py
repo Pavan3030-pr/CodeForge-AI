@@ -2,6 +2,7 @@
 import hashlib
 from .artifacts import ArtifactError, archive, check_trial, load_manifest, read_json, report, safe_child
 from .baseline import COMMIT
+from .usage_journal import recover_usage, JOURNAL
 from .evaluation import classify_trial, package_hashes, summarize, calibrate
 
 def require(condition, message):
@@ -14,6 +15,8 @@ def verify_live_evidence(run, review_dir, benchmark_dir):
     require(verification["fivePackageGate"],"Five verified packages required")
     require(not manifest.get("fixture_only",False) and not manifest.get("draft_only",False),
             "Fixture or draft generation cannot qualify as live evidence")
+    if "usage_journal_version" in manifest or (run/JOURNAL).exists() or (run/JOURNAL).is_symlink():
+        require(recover_usage(run,manifest)==manifest.get("provider_usage"),"Generation usage journal is not fully committed")
     binding=hashlib.sha256(safe_child(run,"manifest.json").read_bytes()).hexdigest()
     packages={r["task"]:r["sha256"] for r in manifest["accepted"]}
     review=read_json(safe_child(review_dir,"independent-review.json"))

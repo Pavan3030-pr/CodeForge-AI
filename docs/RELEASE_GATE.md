@@ -71,3 +71,7 @@ The gateway CI now includes release-bundle and preflight regression tests plus a
 ### Phase 4 — Resumable generation and final package checks
 
 The live CLI now supports `generate --resume-from <previous> --out <new>`, with same-model and zero-cost ledger checks, verified accepted-task recovery, and a separately recomputed five-package gate. See COMPETITION.md. This is engineering verification, not evidence that five genuine tasks have been generated. No credentials are required or used in CI.
+
+### Phase 4 follow-up — durable live CLI usage journal
+
+Live CLI generation now persists request intent and provider-reported usage at individual inference boundaries. A new output's journal is atomically replaced and fsynced; ambiguous in-flight requests block automatic resume, and a clean journal can supply usage newer than the last candidate checkpoint. Final live export rejects a mismatched versioned journal. This does not authenticate provider data or eliminate the need to check provider account activity. Existing unjournaled runs retain their legacy limitations. API generation, reviewer and solver usage are not covered by this new CLI journal.

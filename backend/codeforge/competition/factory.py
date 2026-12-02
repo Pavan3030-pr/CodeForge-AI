@@ -14,6 +14,7 @@ from .validation import validate_matrix, validate_strength
 from ..budget import Budget, BudgetExceeded, RunCancelled
 from ..provider import ChatProvider, ProviderFailure
 from ..contracts import Spec
+from .usage_journal import JournaledProvider, recover_usage, VERSION
 
 FAMILIES = {
     "Business rules": "src/click/types.py",
@@ -108,7 +109,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         iteration+=1
     raise ValueError("Harbor matrix failed after bounded repair")
 
-def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None,resume_from=None,inherited_usage=None):
+def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None,resume_from=None,inherited_usage=None,durable_usage=False):
     progress=progress or (lambda *args: None)
     budget=Budget(tokens,seconds,checkpoint=checkpoint)
     budget.seconds()
@@ -136,9 +137,12 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
         records,recovery=restore_verified(resume_from,out,baseline,upstream_sha,budget.seconds)
         seen={hashlib.sha256(" ".join(sorted(" ".join(x.lower().split()) for x in r["requirements"])).encode()).hexdigest() for r in records}
         progress("validation","running",f"Recovered {len(records)} verified task checkpoints")
+    if durable_usage:
+        provider=JournaledProvider(provider,out,inherited_usage or [])
     def save_manifest():
         write_json(out/"manifest.json",{"repository":REPOSITORY,"base_commit":COMMIT,"upstream_commit":upstream_sha,
-            "model":provider.model,"recovery":recovery,"tokens_reported":budget.used_tokens,"provider_usage":[*(inherited_usage or []),*getattr(provider,"usage",[])],"accepted":records,"attempts":attempts,
+            "model":provider.model,"recovery":recovery,"tokens_reported":budget.used_tokens,
+            **({"usage_journal_version":VERSION} if durable_usage else {}),"provider_usage":[*(inherited_usage or []),*getattr(provider,"usage",[])],"accepted":records,"attempts":attempts,
             "matrix_and_mutation_ready":len(records)==5,"submission_ready":False,
             "remaining_release_checks":["live-model evidence review","independent novelty review","official submission audit"]})
     save_manifest()
@@ -204,7 +208,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
             except ProviderFailure as exc:
                 entry["reason"]=exc.category
                 record_attempt(exc.category)
-                if exc.category in {"provider_auth","provider_rate_limit","provider_transport","provider_quota","provider_cost_unverified"}:
+                if exc.category in {"provider_auth","provider_rate_limit","provider_transport","provider_quota","provider_cost_unverified","provider_usage_unresolved"}:
                     return False
             except RunCancelled:
                 entry["reason"]="Cancellation requested"
@@ -236,16 +240,17 @@ def validate_live_parent(previous,out,model):
         raise ValueError("Fixture or draft checkpoint cannot be resumed as live generation")
     if manifest.get("model")!=model:
         raise ValueError("Resume requires the original explicit free generation model")
-    usage=manifest.get("provider_usage")
+    usage=recover_usage(previous,manifest)
     if not isinstance(usage,list):
         raise ValueError("Checkpoint has no valid provider usage ledger")
     if manifest["accepted"] and not usage:
         raise ValueError("Accepted live tasks require recorded model usage")
     for row in usage:
         if (not isinstance(row,dict) or row.get("model")!=model
-                or type(row.get("cost_usd")) not in (int,float) or row["cost_usd"]!=0):
+                or type(row.get("cost_usd")) not in (int,float) or row["cost_usd"]!=0
+                or type(row.get("total_tokens")) is not int or row["total_tokens"]<0):
             raise ValueError("Checkpoint includes unverified or nonzero inference cost")
-    return manifest
+    return {**manifest,"provider_usage":usage}
 
 def run_live(root,out,tokens,seconds,resume_from=None):
     from .artifacts import report
@@ -260,7 +265,7 @@ def run_live(root,out,tokens,seconds,resume_from=None):
     def progress(stage,outcome,detail):
         print(f"[{stage}] {outcome}: {detail}",flush=True)
     complete=generate(root,out,provider,tokens,seconds,progress=progress,resume_from=resume_from,
-                      inherited_usage=inherited)
+                      inherited_usage=inherited,durable_usage=True)
     verification=report(out)
     print(f'GENERATION_VERIFIED {verification["verified"]}/5; submission audit still required',flush=True)
     return bool(complete and verification["fivePackageGate"])

@@ -890,3 +890,129 @@ def test_cli_generation_resume_rejects_other_action(tmp_path,monkeypatch):
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code==2
+
+@pytest.mark.parametrize("mode",["success","rate","auth","quota","transport","invalid_with_usage","budget_with_usage","cancel","no_usage","crash"])
+def test_durable_provider_request_boundary(tmp_path,mode):
+    from codeforge.competition.usage_journal import JournaledProvider, JOURNAL
+    row={"model":"model","cost_usd":0,"total_tokens":3}
+    class Provider:
+        model="model"
+        usage=[]
+        def generate(self,role,prompt,budget):
+            state=json.loads((tmp_path/JOURNAL).read_text())
+            assert state["pending"] is True and state["usage"]==[row]
+            if mode in {"rate","auth","quota","transport"}:
+                raise ProviderFailure({"rate":"provider_rate_limit","auth":"provider_auth","quota":"provider_quota","transport":"provider_transport"}[mode])
+            if mode=="cancel": raise RunCancelled("cancel")
+            if mode=="crash": raise KeyboardInterrupt()
+            if mode=="no_usage": return {}
+            self.usage.append(dict(row))
+            if mode=="invalid_with_usage": raise ProviderFailure("provider_invalid_response")
+            if mode=="budget_with_usage": raise BudgetExceeded("budget")
+            return {"ok":True}
+    wrapper=JournaledProvider(Provider(),tmp_path,[row])
+    assert json.loads((tmp_path/JOURNAL).read_text())["pending"] is False
+    if mode=="success":
+        assert wrapper.generate("role","prompt",Budget(100,60))=={"ok":True}
+    else:
+        kind={"budget_with_usage":BudgetExceeded,"cancel":RunCancelled,"crash":KeyboardInterrupt}.get(mode,ProviderFailure)
+        with pytest.raises(kind):
+            wrapper.generate("role","prompt",Budget(100,60))
+    unresolved=mode in {"transport","cancel","no_usage","crash"}
+    state=json.loads((tmp_path/JOURNAL).read_text())
+    assert state["pending"] is unresolved
+    assert state["usage"]==([row,row] if mode in {"success","invalid_with_usage","budget_with_usage"} else [row])
+    if unresolved:
+        with pytest.raises(ProviderFailure,match="provider_usage_unresolved"):
+            wrapper.generate("role","prompt",Budget(100,60))
+
+@pytest.mark.parametrize("error",[OSError("disk"),ValueError("serialize")])
+def test_durable_provider_fails_closed_before_request(tmp_path,monkeypatch,error):
+    from codeforge.competition import usage_journal as j
+    provider=SimpleNamespace(model="model",usage=[],generate=lambda *a:pytest.fail("inference must not start"))
+    wrapper=j.JournaledProvider(provider,tmp_path,[])
+    def fail(*args): raise error
+    monkeypatch.setattr(j,"durable_write",fail)
+    with pytest.raises(ProviderFailure,match="provider_usage_unresolved"):
+        wrapper.generate("role","prompt",Budget(100,60))
+    assert wrapper.pending
+
+@pytest.mark.parametrize("mode",["valid","stale","legacy","missing","bad_version","identity","non_object","pending","prefix","bad_saved","bad_actual","unmarked","symlink"])
+def test_recover_durable_usage(tmp_path,mode):
+    from codeforge.competition import usage_journal as j
+    from codeforge.competition.artifacts import ArtifactError
+    row={"model":"model","cost_usd":0,"total_tokens":3}
+    manifest={"model":"model","usage_journal_version":1,"provider_usage":[row]}
+    state={"version":1,"model":"model","pending":False,"usage":[row]}
+    path=tmp_path/j.JOURNAL
+    if mode=="stale": state["usage"].append(dict(row))
+    elif mode=="legacy": manifest.pop("usage_journal_version")
+    elif mode=="bad_version": manifest["usage_journal_version"]=True
+    elif mode=="identity": state["model"]="other"
+    elif mode=="non_object": state=[]
+    elif mode=="pending": state["pending"]=True
+    elif mode=="prefix": state["usage"]=[]
+    elif mode=="bad_saved": manifest["provider_usage"]=None
+    elif mode=="bad_actual": state["usage"]=None
+    elif mode=="unmarked": manifest.pop("usage_journal_version")
+    if mode not in {"legacy","missing","symlink"}:
+        j.durable_write(path,state)
+    elif mode=="symlink":
+        path.symlink_to(tmp_path/"absent")
+    if mode in {"valid","stale","legacy"}:
+        assert j.recover_usage(tmp_path,manifest)==([row,row] if mode=="stale" else [row])
+    else:
+        with pytest.raises(ArtifactError):
+            j.recover_usage(tmp_path,manifest)
+
+@pytest.mark.parametrize("value",[None,-1,True])
+def test_live_parent_rejects_invalid_token_usage(tmp_path,live_parent,value):
+    previous,manifest,save=live_parent
+    manifest["provider_usage"][0]["total_tokens"]=value
+    save()
+    with pytest.raises(ValueError,match="unverified or nonzero"):
+        f.validate_live_parent(previous,tmp_path/"out",Generator.model)
+
+def test_generation_journal_recovers_usage_after_abrupt_interrupt(tmp_path,orchestration):
+    from codeforge.competition.usage_journal import JOURNAL
+    out=tmp_path/"out"
+    class Recorded(Generator):
+        def __init__(self): self.usage=[]
+        def generate(self,*args):
+            self.usage.append({"model":self.model,"cost_usd":0,"total_tokens":3})
+            return super().generate(*args)
+    def stop(*args,**kwargs): raise KeyboardInterrupt()
+    # The provider result is already durably saved when the next stage is interrupted.
+    from unittest.mock import patch
+    with patch.object(f,"build_candidate",stop):
+        with pytest.raises(KeyboardInterrupt):
+            f.generate(tmp_path,out,Recorded(),durable_usage=True)
+    manifest=read_manifest(out)
+    assert manifest["usage_journal_version"]==1 and manifest["provider_usage"]==[]
+    assert json.loads((out/JOURNAL).read_text())["pending"] is False
+    recovered=f.validate_live_parent(out,tmp_path/"new",Generator.model)
+    assert recovered["provider_usage"]==[{"model":Generator.model,"cost_usd":0,"total_tokens":3}]
+
+def test_generation_stops_after_unresolved_usage(tmp_path,orchestration):
+    class MissingUsage(Generator):
+        usage=[]
+    out=tmp_path/"out"
+    assert not f.generate(tmp_path,out,MissingUsage(),durable_usage=True)
+    assert len(read_manifest(out)["attempts"])==1
+    assert read_manifest(out)["attempts"][0]["category"]=="provider_usage_unresolved"
+
+@pytest.mark.parametrize("stale",[False,True])
+def test_live_release_requires_committed_usage_journal(tmp_path,monkeypatch,live_release_contract,stale):
+    from codeforge.competition.usage_journal import durable_write, JOURNAL
+    from codeforge.competition.artifacts import ArtifactError
+    release,run,review_dir,benchmark_dir,review,benchmark,save=live_release_contract
+    manifest=release.load_manifest(run)
+    manifest.update(usage_journal_version=1,provider_usage=[])
+    monkeypatch.setattr(release,"load_manifest",lambda p:manifest)
+    durable_write(run/JOURNAL,{"version":1,"model":manifest["model"],"pending":False,
+        "usage":[{"model":manifest["model"],"cost_usd":0,"total_tokens":1}] if stale else []})
+    if stale:
+        with pytest.raises(ArtifactError,match="not fully committed"):
+            release.verify_live_evidence(run,review_dir,benchmark_dir)
+    else:
+        assert release.verify_live_evidence(run,review_dir,benchmark_dir)["liveEvidenceGate"]
