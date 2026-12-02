@@ -91,3 +91,14 @@ The production API requires at least 10 GiB free on the artifact filesystem befo
 ## Deployed HTTPS acceptance test
 
 From a trusted machine, run `python deploy/verify_deployment.py https://your-domain` after installing the release and creating the private gateway login. The script prompts for the gateway password without placing it in shell history, verifies the normal public certificate chain and hostname, never follows redirects, tests anonymous access denial and authenticated compiled assets, checks the pinned competition API and rejects foreign/missing write origins. The only POST body is an invalid empty configuration; it cannot create a run. Add `--require-provider` after configuring your AI key privately in the backend environment. The script does not send an AI request, inspect host disk encryption or certify the live Docker runtime. Save the secret-free JSON as deployment evidence. The gateway CI uses the same verifier against a disposable local HTTPS service with a trusted test CA; production uses the system trust store.
+
+## Safe release staging
+
+After verifying the trusted CI checksum, stage the archive into a fresh commit-named directory instead of extracting over an existing installation:
+
+```sh
+# Run as the trusted release operator, with a protected releases parent already created.
+python deploy/release_bundle.py stage /path/to/codeforge-COMMIT.zip --releases /opt/codeforge/releases --commit FULL_40_CHARACTER_COMMIT
+```
+
+The staging command checks the full commit, archive inventory, each SHA-256, private parent ownership and regular-file types. It refuses overwrites and does not alter the current release, Nginx, environment or persistent database. Install the virtual environment at the resulting final path, validate host prerequisites, and only activate during a controlled stopped-worker upgrade with matching backups. Gateway CI also starts the extracted release's backend and serves its compiled frontend over authenticated HTTPS, using isolated temporary credentials and state. This is a release-package smoke test, not a real-host deployment or a live Harbor run.

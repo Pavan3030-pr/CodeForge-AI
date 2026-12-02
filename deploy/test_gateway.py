@@ -19,7 +19,7 @@ import tempfile
 import time
 import verify_deployment
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(os.environ.get("CODEFORGE_TEST_RELEASE_ROOT",Path(__file__).resolve().parents[1])).resolve()
 
 
 def port():
@@ -110,7 +110,7 @@ def main():
             + f"include {site};\n}}\n")
         subprocess.run(["nginx", "-p", str(root), "-c", str(conf), "-t"], check=True)
         env = {k:v for k,v in os.environ.items() if not k.startswith("CODEFORGE_")}
-        env.update(CODEFORGE_OPERATOR_TOKEN=token, CODEFORGE_PUBLIC_ORIGIN=origin,
+        env.update(PYTHONPATH=str(REPO/"backend"), CODEFORGE_OPERATOR_TOKEN=token, CODEFORGE_PUBLIC_ORIGIN=origin,
                    CODEFORGE_DB=str(root/"runs.sqlite3"), CODEFORGE_MODE="competition")
         launch=[sys.executable,str(REPO/"deploy/start_backend.py"),"--port",str(api_port)]
         for invalid in ({"CODEFORGE_OPERATOR_TOKEN":""},{"CODEFORGE_PUBLIC_ORIGIN":"http://localhost"},

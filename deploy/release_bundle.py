@@ -2,6 +2,9 @@
 import argparse
 import hashlib
 import json
+import os
+import shutil
+import stat
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -39,7 +42,9 @@ def verify(archive):
     with ZipFile(archive) as z:
         items = z.infolist()
         names = [i.filename for i in items]
-        if len(names) != len(set(names)) or MANIFEST not in names or sum(i.file_size for i in items) > MAX_BYTES:
+        if (len(names) != len(set(names)) or MANIFEST not in names or len(items)>10000
+                or sum(i.file_size for i in items) > MAX_BYTES
+                or any(i.is_dir() or stat.S_IFMT(i.external_attr >> 16) not in (0,stat.S_IFREG) for i in items)):
             raise ValueError("Invalid archive inventory or size")
         manifest = json.loads(z.read(MANIFEST))
         if manifest.get("schema") != 1 or not re.fullmatch(r"[a-f0-9]{40}", manifest.get("commit", "")):
@@ -61,6 +66,50 @@ def verify(archive):
             raise ValueError("Production prerendered frontend missing")
         return manifest
 
+
+def stage(archive, releases, expected_commit):
+    """Extract only a verified revision into a new, operator-controlled directory.
+
+    Never activate a release, change a service, or overwrite an existing path.
+    The release parent must be trusted and owned by the invoking operator.
+    """
+    if not re.fullmatch(r"[a-f0-9]{40}",expected_commit):
+        raise ValueError("Expected full release commit SHA")
+    releases=Path(releases)
+    info=releases.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o022:
+        raise ValueError("Release parent must be operator-owned and not group/world writable")
+    target=releases/expected_commit
+    # Verify from the same open file handle used for extraction. Recheck each
+    # extracted entry against the verified manifest rather than using extractall.
+    with open(archive,"rb") as source:
+        manifest=verify(source)
+        if manifest["commit"]!=expected_commit:
+            raise ValueError("Unexpected release commit")
+        target.mkdir(mode=0o755)
+        try:
+            with ZipFile(source) as z:
+                if set(z.namelist())!=set(manifest["files"])|{MANIFEST} or len(z.namelist())!=len(manifest["files"])+1:
+                    raise ValueError("Archive changed during staging")
+                for name,expected in manifest["files"].items():
+                    data=z.read(name)
+                    if not allowed(name) or digest(data)!=expected:
+                        raise ValueError("Archive changed during staging")
+                    path=target/name
+                    path.parent.mkdir(parents=True,exist_ok=True,mode=0o755)
+                    with path.open("xb") as stream:
+                        stream.write(data)
+                    path.chmod(0o644)
+                with (target/MANIFEST).open("x") as stream:
+                    json.dump(manifest,stream,sort_keys=True,indent=2)
+            for path in target.rglob("*"):
+                if path.is_dir():
+                    path.chmod(0o755)
+            target.chmod(0o755)
+        except BaseException:
+            shutil.rmtree(target)
+            raise
+    return manifest
 
 def build(archive):
     commit = git("rev-parse", "HEAD").decode().strip()
@@ -109,8 +158,15 @@ def build(archive):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "verify"])
+    parser.add_argument("action", choices=["build", "verify", "stage"])
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--releases",type=Path)
+    parser.add_argument("--commit")
     args = parser.parse_args()
-    result = (build if args.action == "build" else verify)(args.archive)
+    if args.action=="stage":
+        if args.releases is None or args.commit is None:
+            parser.error("stage requires --releases and --commit")
+        result=stage(args.archive,args.releases,args.commit)
+    else:
+        result = (build if args.action == "build" else verify)(args.archive)
     print("RELEASE_BUNDLE_VERIFIED", result["commit"], len(result["files"]), "files")

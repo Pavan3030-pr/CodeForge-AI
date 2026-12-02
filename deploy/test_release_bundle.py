@@ -214,8 +214,28 @@ class ReleaseTests(unittest.TestCase):
                 if corrupt:
                     with self.assertRaisesRegex(ValueError, "checksum"):
                         bundle.verify(p)
+                    releases=Path(tmp)/"tampered-releases"
+                    releases.mkdir(mode=0o700)
+                    with self.assertRaises(ValueError):
+                        bundle.stage(p,releases,m["commit"])
+                    self.assertEqual(list(releases.iterdir()),[])
                 else:
                     self.assertEqual(bundle.verify(p), m)
+                    releases=Path(tmp)/"releases"
+                    releases.mkdir(mode=0o700)
+                    with self.assertRaisesRegex(ValueError,"Unexpected release commit"):
+                        bundle.stage(p,releases,"b"*40)
+                    self.assertEqual(list(releases.iterdir()),[])
+                    self.assertEqual(bundle.stage(p,releases,m["commit"]),m)
+                    staged=releases/m["commit"]
+                    self.assertEqual((staged/"frontend/dist/index.html").read_bytes(),files["frontend/dist/index.html"])
+                    self.assertEqual(json.loads((staged/bundle.MANIFEST).read_text()),m)
+                    with self.assertRaises(FileExistsError):
+                        bundle.stage(p,releases,m["commit"])
+                    releases.chmod(0o777)
+                    with self.assertRaisesRegex(ValueError,"Release parent"):
+                        bundle.stage(p,releases,m["commit"])
+                    releases.chmod(0o700)
 
     def test_preflight_missing_prerequisites_and_provider(self):
         with patch.object(host, "command", return_value=False), \

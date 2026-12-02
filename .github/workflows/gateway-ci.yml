@@ -44,6 +44,11 @@ jobs:
           python deploy/release_bundle.py build "release/codeforge-${GITHUB_SHA}.zip"
           python deploy/release_bundle.py verify "release/codeforge-${GITHUB_SHA}.zip"
           (cd release && sha256sum -c *.sha256)
+      - name: Verify extracted deployment release over HTTPS
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/codeforge-releases"
+          python deploy/release_bundle.py stage "release/codeforge-${GITHUB_SHA}.zip" --releases "$RUNNER_TEMP/codeforge-releases" --commit "$GITHUB_SHA"
+          CODEFORGE_TEST_RELEASE_ROOT="$RUNNER_TEMP/codeforge-releases/$GITHUB_SHA" CODEFORGE_REQUIRE_BUILD=1 python deploy/test_gateway.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: production-release-${{ github.sha }}
