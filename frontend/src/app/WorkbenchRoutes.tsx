@@ -22,6 +22,6 @@ export default function WorkbenchRoutes(p:Props){
   case "benchmarks":return <Benchmarks key={(p.evidence?.runId??"empty")+":"+String(p.evidence?.provenance?.manifestSha256??"legacy")} evidence={p.evidence}/>;
   case "diversity":case "reports":return <Analytics evidence={p.evidence} kind={p.route} serverEvidence={serverEvidence}/>;
   case "exports":return <Exports evidence={p.evidence} source={p.source}/>;
-  case "settings":return <Settings onClear={p.onClear}/>;
+  case "settings":return <Settings onClear={p.onClear} onClearDrafts={()=>p.onChange([])}/>;
  }
 }

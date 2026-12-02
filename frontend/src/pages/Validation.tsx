@@ -1,5 +1,5 @@
 import {ServerReport} from "../components/CompetitionEvidence";
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {Upload,RefreshCw,ShieldCheck,ArrowRight,FileCheck2,Search,Layers3,CheckCircle2,Activity} from "lucide-react";
 import {parseEvidence,eligible,gateIssues,type Evidence} from "../features/evidence/model";
 import {getEvidence} from "../services/api";
@@ -7,6 +7,7 @@ import {Heading,Status,Meter,GateStatus} from "../components/Workbench";
 export function Validation({evidence,onEvidence,onInspect,serverEvidence=false}:{serverEvidence?:boolean;evidence:Evidence|null;onEvidence:(e:Evidence,source:"file"|"api")=>void;onInspect:(id:string)=>void}){
  const [error,setError]=useState(""),[runId,setRunId]=useState(""),[busy,setBusy]=useState(false),[filter,setFilter]=useState("all"),[query,setQuery]=useState("");
  const revision=useRef(0);
+ useEffect(()=>()=>{revision.current++;},[]);
  async function importFile(file:File|undefined){if(!file)return;const current=++revision.current;setBusy(true);setError("");try{if(file.size>5*1024*1024)throw new Error("Evidence file must be smaller than 5 MB.");const next=parseEvidence(JSON.parse(await file.text()));if(current===revision.current){onEvidence(next,"file");setFilter("all");setQuery("");}}catch(err){if(current===revision.current)setError(err instanceof Error?err.message:"Invalid evidence file.");}finally{if(current===revision.current)setBusy(false);}}
  async function refresh(){const current=++revision.current;setBusy(true);setError("");try{const next=await getEvidence(runId.trim());if(current===revision.current){onEvidence(next,"api");setFilter("all");setQuery("");}}catch(err){if(current===revision.current)setError(err instanceof Error?err.message:"Request failed.");}finally{if(current===revision.current)setBusy(false);}}
  const tasks=evidence?.tasks.filter(t=>(filter==="all"||filter==="eligible"&&eligible(t)||filter==="blocked"&&!eligible(t))&&[t.id,t.title,t.family,...gateIssues(t)].join(" ").toLowerCase().includes(query.trim().toLowerCase()))??[];

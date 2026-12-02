@@ -268,3 +268,16 @@ test("landing hydrates the real example and preserves navigation without React e
   await page.getByRole("button",{name:"Inspect public source"}).click();await expect(page.getByRole("button",{name:"private-preview.py"})).toBeVisible();
   await page.getByRole("button",{name:"Remove https://github.com/acme/shop at main"}).click();await expect(page.getByRole("button",{name:"private-preview.py"})).toHaveCount(0);await expect(page.getByText("Register a source above to inspect its files.")).toBeVisible();
  });
+
+ test("inspector search and benchmark outcome filtering are functional",async({page})=>{
+  await load(page);await page.evaluate(()=>{location.hash="#/inspector"});
+  await page.getByLabel("Search task index").fill("Weak");await expect(page.getByRole("button",{name:/Weak tests/})).toBeVisible();await expect(page.getByRole("button",{name:/Coupon validation/})).toHaveCount(0);await page.getByRole("button",{name:/Weak tests/}).click();await expect(page.getByRole("heading",{name:"Weak tests"})).toBeVisible();
+  await page.evaluate(()=>{location.hash="#/benchmarks"});await page.getByLabel("Filter outcome").selectOption("fail");await expect(page.getByText("0 of 1 attempt records in this scope")).toBeVisible();await expect(page.getByText("No matching attempts.")).toBeVisible();await page.getByLabel("Filter outcome").selectOption("pass");await expect(page.getByText("1 of 1 attempt records in this scope")).toBeVisible();
+ });
+ test("local privacy reset clears drafts and run receipt without server requests",async({page})=>{
+  await page.goto("/#/repositories");await page.getByLabel("GitHub repository URL").fill("https://github.com/acme/shop");await page.getByRole("button",{name:"Save repository draft"}).click();
+  await page.evaluate(()=>{sessionStorage.setItem("codeforge.last-run.v1","local-run");location.hash="#/settings"});
+  let requests=0;await page.route("**/api/v1/**",r=>{requests++;return r.fulfill({status:500});});
+  await expect(page.getByRole("button",{name:"Clear local workspace records"})).toBeDisabled();await page.getByLabel("Confirm clearing browser drafts and run receipt").check();await page.getByRole("button",{name:"Clear local workspace records"}).click();
+  await expect(page.getByText("Local drafts and run receipt cleared from this workspace.")).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem("codeforge.last-run.v1"))).toBeNull();expect(await page.evaluate(()=>localStorage.getItem("codeforge.drafts.v1"))).toBe("[]");expect(requests).toBe(0);
+ });
