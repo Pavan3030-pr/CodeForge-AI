@@ -25,11 +25,24 @@ class ReleaseTests(unittest.TestCase):
             with sqlite3.connect(db) as con:
                 con.execute("CREATE TABLE runs(id TEXT PRIMARY KEY,state TEXT,evidence TEXT)")
                 con.executemany("INSERT INTO runs VALUES (?,?,NULL)",[(ident,json.dumps({"status":"failed"})),(other,json.dumps({"status":"running"}))])
+            db.chmod(0o600)
             root=state/"competition-runs"
+            root.mkdir(mode=0o700)
             for key in (ident,other):
                 (root/key).mkdir(parents=True)
                 (root/key/"data").write_text("fixture")
             self.assertFalse(purge_run.purge(state,ident)["applied"])
+            outside=state/"private-outside"
+            outside.write_text("keep me")
+            sidecar=state/"runs.sqlite3-wal"
+            sidecar.symlink_to(outside)
+            with self.assertRaises(ValueError): purge_run.purge(state,ident,True)
+            sidecar.unlink()
+            (root/ident/"external").symlink_to(outside)
+            db.chmod(0o644)
+            with self.assertRaises(ValueError): purge_run.purge(state,ident,True)
+            db.chmod(0o600)
+            self.assertTrue(outside.exists())
             self.assertTrue((root/ident/"data").exists())
             with self.assertRaises(ValueError): purge_run.purge(state,other,True)
             fd=os.open(state/".codeforge-worker.lock",os.O_RDWR)
@@ -40,6 +53,7 @@ class ReleaseTests(unittest.TestCase):
                 os.close(fd)
             self.assertTrue(purge_run.purge(state,ident,True)["applied"])
             self.assertFalse((root/ident).exists())
+            self.assertEqual(outside.read_text(),"keep me")
             self.assertTrue((root/other/"data").exists())
             with sqlite3.connect(db) as con:
                 self.assertEqual(con.execute("SELECT id FROM runs").fetchall(),[(other,)])
@@ -58,7 +72,7 @@ class ReleaseTests(unittest.TestCase):
             p = Path(tmp) / "release.zip"
             files = {name: b"fixture" for name in (
                 "backend/codeforge/api.py", "backend/requirements-harbor.lock",
-                "deploy/start_backend.py", "deploy/host_preflight.py",
+                "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py",
                 "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example")}
             files["frontend/dist/index.html"] = b'<div data-prerendered="landing"></div>'
             m = {"schema": 1, "commit": "a"*40,

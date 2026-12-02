@@ -48,7 +48,7 @@ def verify(archive):
         if not isinstance(files, dict) or set(files) != set(names) - {MANIFEST}:
             raise ValueError("Archive manifest mismatch")
         required = {"backend/codeforge/api.py", "backend/requirements-harbor.lock",
-                    "deploy/start_backend.py", "deploy/host_preflight.py",
+                    "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py",
                     "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example",
                     "frontend/dist/index.html"}
         if not required <= set(files):

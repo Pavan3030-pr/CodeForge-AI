@@ -20,8 +20,15 @@ def purge(state, run_id, apply=False):
     target=root/run_id
     if db_path.is_symlink() or not db_path.is_file() or root.is_symlink() or target.is_symlink():
         raise ValueError("Unsafe database or artifact path")
-    if target.exists() and not target.is_dir():
+    for private_file in (db_path,db_path.with_name(db_path.name+"-wal"),db_path.with_name(db_path.name+"-shm"),db_path.with_name(db_path.name+"-journal")):
+        if private_file.is_symlink() or (private_file.exists() and (not private_file.is_file() or private_file.stat().st_uid!=os.getuid() or private_file.stat().st_nlink!=1 or stat.S_IMODE(private_file.stat().st_mode)&0o077)):
+            raise ValueError("Unsafe database file")
+    if root.exists() and (not root.is_dir() or root.stat().st_uid!=os.getuid() or stat.S_IMODE(root.stat().st_mode)!=0o700):
+        raise ValueError("Private artifact directory required")
+    if target.exists() and (not target.is_dir() or target.stat().st_uid!=os.getuid()):
         raise ValueError("Unexpected artifact type")
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise ValueError("Symlink-safe deletion is unavailable on this host")
     fd=os.open(state/".codeforge-worker.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
     try:
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)

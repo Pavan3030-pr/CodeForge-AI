@@ -27,8 +27,8 @@ def main():
         parser.error("CODEFORGE_DB must identify a file in an existing absolute state directory")
     if database.parent.is_symlink() or database.parent.stat().st_uid!=os.getuid() or stat.S_IMODE(database.parent.stat().st_mode)!=0o700:
         parser.error("Production state directory must be owned by the service account with mode 0700")
-    for private_file in (database,database.with_name(database.name+"-wal"),database.with_name(database.name+"-shm")):
-        if private_file.is_symlink() or (private_file.exists() and (not private_file.is_file() or private_file.stat().st_uid!=os.getuid() or stat.S_IMODE(private_file.stat().st_mode)&0o077)):
+    for private_file in (database,database.with_name(database.name+"-wal"),database.with_name(database.name+"-shm"),database.with_name(database.name+"-journal")):
+        if private_file.is_symlink() or (private_file.exists() and (not private_file.is_file() or private_file.stat().st_uid!=os.getuid() or private_file.stat().st_nlink!=1 or stat.S_IMODE(private_file.stat().st_mode)&0o077)):
             parser.error("Database files must be private regular files owned by the service account")
     artifact_root=database.parent/"competition-runs"
     if artifact_root.is_symlink() or (artifact_root.exists() and (not artifact_root.is_dir() or artifact_root.stat().st_uid!=os.getuid() or stat.S_IMODE(artifact_root.stat().st_mode)!=0o700)):
