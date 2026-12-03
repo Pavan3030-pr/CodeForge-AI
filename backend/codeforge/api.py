@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from .contracts import RunConfig
+from .contracts import RunConfig, UniversalRunConfig
 from .boundary import BodyLimit, allowed_origins, AuthenticationFailures
 from .operations import readiness, provider_ready, run_storage_ready
 from .telemetry import Metrics, RequestTelemetry
@@ -204,6 +204,12 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
     def create(config:RunConfig):
         return enqueue(config)
 
+    @app.post("/api/v1/universal/runs",status_code=202)
+    def create_universal(config:UniversalRunConfig):
+        if selected!="development":
+            raise HTTPException(409,"Universal generation requires a separate development backend")
+        return enqueue(config)
+
     @app.get("/api/v1/runs")
     def history():
         return {"runs":store.list()}
@@ -224,7 +230,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         state,_=lookup(run_id)
         if state["status"] not in {"failed","cancelled"} or not state.get("config") or state.get("mode")!=selected:
             raise HTTPException(409,"Run cannot be retried in this mode")
-        return enqueue(RunConfig.model_validate(state["config"]),retry_of=run_id)
+        contract=UniversalRunConfig if "adapter" in state["config"] else RunConfig
+        return enqueue(contract.model_validate(state["config"]),retry_of=run_id)
 
     @app.post("/api/v1/runs/{run_id}/resume",status_code=202)
     def resume(run_id:str):

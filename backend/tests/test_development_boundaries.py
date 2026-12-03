@@ -255,3 +255,25 @@ def test_sandbox_missing_pipe_fails_closed(tmp_path,monkeypatch):
     result=sb.DockerSandbox().run(tmp_path,"tests",Budget(10000,60))
     assert not result.passed and "pipe unavailable" in result.detail
     assert cleanup[0][:3]==["docker","rm","-f"]
+
+
+@pytest.mark.parametrize("difficulty,accepted",[("easy",True),("hard",False),("mixed",True)])
+def test_universal_difficulty_is_enforced(difficulty,accepted,monkeypatch):
+    from codeforge.contracts import UniversalRunConfig
+    class Provider(FixtureProvider):
+        def generate(self,role,prompt,budget):
+            assert "Requested difficulty: "+difficulty in prompt
+            return super().generate(role,prompt,budget)
+    engine=p.Pipeline(Provider(),PassingRegression())
+    generated=[]
+    def generate(*args):
+        generated.append(True)
+        return {"status":"rejected"}
+    monkeypatch.setattr(engine,"generate_and_validate",generate)
+    cfg=UniversalRunConfig.model_validate({**config().model_dump(),"difficulty":difficulty,
+        "adapter":"python-unittest-v1","authorized":True})
+    result=engine.execute(cfg,"universal",lambda *a:None,source_loader=load_source)
+    assert bool(generated)==accepted
+    assert result["provenance"]["configuration"]["difficulty"]==difficulty
+    assert result["provenance"]["adapter"]=="python-unittest-v1"
+    assert result["tasks"][0]["status"]=="rejected"

@@ -40,6 +40,12 @@ class RunConfig(BaseModel):
             raise ValueError("Use distinct supported task families")
         return value
 
+class UniversalRunConfig(RunConfig):
+    """Explicitly authorized Python profile; other adapters are not generation-ready."""
+    adapter: Literal["python-unittest-v1"]
+    difficulty: Literal["easy", "medium", "hard", "mixed"]
+    authorized: Literal[True]
+
 class Spec(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     title: str = Field(min_length=5, max_length=140)

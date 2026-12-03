@@ -57,6 +57,7 @@ class Pipeline:
 
     def execute(self, config: RunConfig, run_id: str, stage, source_loader=ingest):
         budget = Budget(config.maxTokens, config.maxSeconds)
+        difficulty = getattr(config, "difficulty", "mixed")
         with tempfile.TemporaryDirectory(prefix="codeforge-run-") as tmp:
             base = Path(tmp)
             stage("repository", "running", "Resolving source and detecting existing tests")
@@ -88,9 +89,11 @@ class Pipeline:
                         prefix + "\nPropose one missing feature grounded in existing callable APIs. "
                         "Use unittest-compatible behavioral acceptance criteria without new dependencies. "
                         "Return JSON title,family,difficulty,requirements (2–8 strings). Family must be "
-                        + family + ". Avoid prior task titles: " + json.dumps(titles), budget))
+                        + family + ". Requested difficulty: " + difficulty + " (mixed permits any supported difficulty). Avoid prior task titles: " + json.dumps(titles), budget))
                     if spec.family != family:
                         raise ValueError("Unexpected task family")
+                    if difficulty not in ("mixed", spec.difficulty):
+                        raise ValueError("Unexpected task difficulty")
                     signature = fingerprint([spec.family, sorted(" ".join(x.lower().split()) for x in spec.requirements)])
                     if signature in fingerprints:
                         raise ValueError("Duplicate normalized requirements")
