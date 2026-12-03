@@ -62,7 +62,7 @@ def typescript(work):
     return total, max(failed + cancelled, int(result.returncode != 0)), skipped + todo
 
 def cpp(work):
-    checked(["cmake", "-S", str(ROOT), "-B", str(work), "-DCMAKE_BUILD_TYPE=Release"])
+    checked(["cmake", "-G", "Unix Makefiles", "-S", str(ROOT), "-B", str(work), "-DCMAKE_BUILD_TYPE=Release"])
     checked(["cmake", "--build", str(work), "--parallel", "1"])
     report = work / "ctest.xml"
     result = run(["ctest", "--test-dir", str(work), "--output-junit", str(report), "--no-tests=error"])

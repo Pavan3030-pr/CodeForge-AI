@@ -30,10 +30,11 @@ test('isolation',()=>{assert.notEqual(process.getuid(),0);assert.throws(()=>fs.w
     "CMakeLists.txt": """cmake_minimum_required(VERSION 3.21)
 project(fixture LANGUAGES CXX)
 enable_testing()
-add_executable(total tests/total.cpp)
+add_executable(total tests/total.cpp src/total.cpp)
 add_test(NAME addition COMMAND total)
 """,
-    "tests/total.cpp": "#include <unistd.h>\nint main(){return getuid()!=0 && 2+3==5 ? 0 : 1;}\n"},
+    "src/total.cpp": "int total(int a,int b){return a+b;}\n",
+    "tests/total.cpp": "#include <unistd.h>\nint total(int,int);\nint main(){return getuid()!=0 && total(2,3)==5 ? 0 : 1;}\n"},
  "java-junit-v1": {
     "src/main/java/Total.java": "public class Total { static int add(int a,int b){return a+b;} }\n",
     "src/test/java/TotalTest.java": """import org.junit.jupiter.api.Test;
@@ -57,8 +58,8 @@ def test_real_compiled_adapter_baseline_and_failure(tmp_path, ident):
         path = root/"src/total.ts"
         path.write_text(path.read_text().replace("a+b","a-b"))
     elif ident == "cpp-ctest-v1":
-        path = root/"tests/total.cpp"
-        path.write_text(path.read_text().replace("2+3==5","2+3==6"))
+        path = root/"src/total.cpp"
+        path.write_text(path.read_text().replace("a+b","a-b"))
     else:
         path = root/"src/main/java/Total.java"
         path.write_text(path.read_text().replace("a+b","a-b"))
