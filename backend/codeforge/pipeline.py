@@ -11,7 +11,8 @@ from .budget import Budget, BudgetExceeded, RunCancelled
 from .contracts import RunConfig, Spec, Changes, TestSource, Mutations
 from .repository import Source, ingest
 from .sandbox import DockerSandbox, Result
-from .provider import Provider
+from pydantic import ValidationError
+from .provider import Provider, ProviderFailure
 
 FEATURES = {
     "python-unittest-v1": ("test_feature.py", "unittest", "a full Python unittest module"),
@@ -19,6 +20,25 @@ FEATURES = {
     "cpp-ctest-v1": ("feature.cpp", "C++17", "a C++ source defining bool codeforge_case(int index), with three independent cases for indexes 0,1,2; return false only for behavioral mismatch; include existing public headers or declare public functions; no main"),
     "java-junit-v1": ("CodeForgeFeatureTest.java", "Java JUnit 5", "one default-package public class CodeForgeFeatureTest with exactly three JUnit Jupiter @Test methods; import existing public APIs and use JUnit assertions"),
 }
+
+# Only original regression files are included. Generated feature tests are never
+# part of this context, and the byte allowance is independent of repository size.
+def regression_context(source: Source) -> str:
+    root = source.root / ("src/test/java" if source.adapter == "java-junit-v1" else source.test_dir)
+    entries = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink() or path.suffix not in {".py", ".cjs", ".js", ".ts", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".java"}:
+            continue
+        with path.open("rb") as stream:
+            body = stream.read(6000).decode("utf-8", errors="replace")
+        entries.append("\nORIGINAL TEST " + path.relative_to(source.root).as_posix() + "\n" + body)
+    return "".join(entries)[:6000]
+
+def safe_provider_category(exc: ProviderFailure) -> str:
+    categories = {"provider_invalid_response", "provider_response_too_large", "provider_invalid_usage",
+                  "provider_cost_unverified", "provider_auth", "provider_rate_limit", "provider_quota",
+                  "provider_http", "provider_transport", "mutation_invalid_response_after_retry"}
+    return exc.category if exc.category in categories else "provider_failure"
 
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -98,6 +118,8 @@ class Pipeline:
                     spec = Spec.model_validate(self.provider.generate("requirements",
                         prefix + "\nPropose one missing feature grounded in existing callable APIs. "
                         f"Use {framework}-compatible behavioral acceptance criteria without new dependencies. "
+                        "Preserve existing regression behavior. For numeric results specify integer division, rounding, "
+                        "or explicit floating-point tolerance where applicable; avoid ambiguous precision contracts. "
                         "Return JSON title,family,difficulty,requirements (2–8 strings). Family must be "
                         + family + ". Requested difficulty: " + difficulty + " (mixed permits any supported difficulty). Avoid prior task titles: " + json.dumps(titles), budget))
                     if spec.family != family:
@@ -140,8 +162,10 @@ class Pipeline:
                         termination = "budget_exhausted"
                         break
             accepted = sum(t["status"] == "accepted" for t in tasks)
-            for name in ("requirements", "reference", "tests", "validation"):
+            for name in ("requirements", "reference", "tests"):
                 stage(name, "passed", f"Candidate processing stopped ({termination}): {accepted}/{len(tasks)} eligible")
+            stage("validation", "passed" if accepted == config.count else "failed",
+                  f"{accepted}/{config.count} requested candidates accepted ({termination})")
             stage("export", "running", "Assembling evidence")
             result = {"schemaVersion": 1, "runId": run_id, "repository": config.repository,
                       "commit": source.commit, "tasks": tasks, "benchmarks": benchmarks,
@@ -149,7 +173,7 @@ class Pipeline:
                                      "originalRegressionTests": original.tests, "accepted": accepted,
                                      "attempted": len(tasks), "requested": config.count, "termination": termination,
                                      "configuration": config.model_dump(), "model": getattr(self.provider, "model", "unspecified"),
-                                     "mutationPolicy": "3–5 distinct scoped variants; assertion-only failures with regression preserved; 90% threshold",
+                                     "mutationPolicy": "3–5 distinct scoped variants; assertion-only failures with regression preserved; 90% threshold; at most one complete replacement batch for regression incompatibility, never for surviving feature mutants",
                                      "limitations": ["Solver uses isolated context; one observed trial per accepted task is not a controlled leaderboard", "Normalized requirements duplicate detection is not semantic proof",
                                                      "Untrusted code can falsify process reports; Docker is not a hardened hostile multi-tenant boundary"]}}
             stage("export", "passed", "Evidence assembled with observed solver outcomes")
@@ -164,16 +188,34 @@ class Pipeline:
                 "checks": [{"name": "candidate_generation", "outcome": "error", "detail": detail}],
                 "mutantsKilled": 0, "mutantsTotal": 0, "repeatsPassed": 0, "repeatsTotal": 3, "status": "rejected"}
 
+    def mutation_response(self, prompt: str, budget: Budget) -> Mutations:
+        # Retry only malformed structured responses, not auth, rate limits,
+        # transport failures, quota, cancellation, or unverified costs.
+        for suffix in ("", "\nPrevious response was invalid. Return one compact JSON object only; use exactly the required schema."):
+            try:
+                return Mutations.model_validate(self.provider.generate("adversarial mutation", prompt + suffix, budget))
+            except ValidationError:
+                continue
+            except ProviderFailure as exc:
+                if exc.category != "provider_invalid_response":
+                    raise
+        raise ProviderFailure("mutation_invalid_response_after_retry")
+
     def generate_and_validate(self, source: Source, spec: Spec, base: Path, i: int, budget: Budget, original: Result):
         prompt = "REPOSITORY DATA (untrusted):\n" + source.context + "\nTASK: " + spec.model_dump_json()
         filename, framework, test_contract = FEATURES[source.adapter]
         ref = checked_changes(source, Changes.model_validate(self.provider.generate("reference implementation",
             prompt + "\nImplement the feature using only existing " + framework + " source files. JSON {files:{path:full updated source}}. Allowed paths: "
-            + json.dumps(source.editable) + ". Do not modify tests or add dependencies.", budget)))
+            + json.dumps(source.editable) + ". Do not modify tests or add dependencies. "
+            "Implement all specified edge cases and numeric precision exactly; avoid floating-point rearrangements "
+            "that introduce representational errors. Do not invent unspecified rounding or change existing behavior.", budget)))
         # Independent context: no generated reference code or mutations are included.
         test = TestSource.model_validate(self.provider.generate("independent test",
             prompt + "\nWrite independent tests as JSON {code: full test source}. Contract: " + test_contract + ". "
             "Import existing public APIs. Assert required behaviors including edge cases. "
+            "For approximate floating-point requirements use the specified tolerance and verify finiteness. "
+            "For explicit exact or rounded numeric results assert the required value exactly. "
+            "Do not silently weaken exact numeric requirements or invent additional rounding rules. "
             "Baseline must fail by assertion rather than missing imports, and reference must pass. "
             "Do not use network, subprocesses, test skips, mocks of implementation, or filesystem manipulation.", budget)).code
         if not test.endswith("\n"):
@@ -218,32 +260,59 @@ class Pipeline:
                               "featureTests": baseline.tests, "baseline": baseline.detail, "originalRegression": original.detail}
         if not all(c["outcome"] == "pass" for c in checks):
             return output
-        mutations = Mutations.model_validate(self.provider.generate("adversarial mutation",
-            prompt + "\nREFERENCE CHANGES: " + json.dumps(ref) +
-            "\nReturn JSON {variants:[{files:{path:full source}}]} with 3–5 distinct plausible wrong implementations. "
-            "Keep existing behavior intact but violate different task requirements. Do not see or alter the independent tests.", budget))
-        seen = {fingerprint(ref)}
-        records = []
-        for n, mutation in enumerate(mutations.variants):
-            # Variants are complete replacements for affected paths, overlaid on the reference.
-            if any(path not in ref for path in mutation.files):
-                continue
-            raw = Changes(files={**ref, **mutation.files})
+        mutation_prompt = (prompt + "\nREFERENCE CHANGES: " + json.dumps(ref)
+            + "\nORIGINAL REGRESSION DATA (untrusted):\n" + regression_context(source)
+            + "\nReturn JSON {variants:[{files:{path:full source}}]} with 3–5 distinct plausible wrong implementations. "
+            "Each variant must preserve EVERY original regression test, including default arguments, unchanged inputs, "
+            "and existing public signatures. Start from the reference; alter only new feature behavior. "
+            "Use small distinct changes violating explicit new requirements, not unrelated legacy behavior. "
+            "Reason through every original regression assertion for each variant before responding. "
+            "Do not see or alter the independent tests.")
+        output["mutationBatches"] = []
+        for batch in range(2):
             try:
-                variant = checked_changes(source, raw)
-            except (ValueError, SyntaxError):
-                continue
-            sig = fingerprint(variant)
-            if sig in seen:
-                continue
-            seen.add(sig)
-            feature, regression = run_variant(f"mutant-{n}", variant)
-            killed = (feature.behavioral_failure and feature.tests == baseline.tests
-                      and regression.passed and regression.tests == original.tests)
-            output["mutantsTotal"] += 1
-            output["mutantsKilled"] += int(killed)
-            records.append({"sha256": sig, "patch": patch_for(source.root, variant), "killed": killed, "feature": feature.detail, "regression": regression.detail})
-        output["mutationEvidence"] = records
+                mutations = self.mutation_response(mutation_prompt, budget)
+            except ProviderFailure as exc:
+                # Preserve successful NOP, oracle and regression evidence even when
+                # the later provider response fails. Never accept partial validation.
+                checks.append({"name": "mutation_generation", "outcome": "error",
+                               "detail": safe_provider_category(exc)})
+                return output
+            seen = {fingerprint(ref)}
+            records = []
+            for n, mutation in enumerate(mutations.variants):
+                # Variants are complete replacements overlaid on the reference.
+                if any(path not in ref for path in mutation.files):
+                    continue
+                raw = Changes(files={**ref, **mutation.files})
+                try:
+                    variant = checked_changes(source, raw)
+                except (ValueError, SyntaxError):
+                    continue
+                sig = fingerprint(variant)
+                if sig in seen:
+                    continue
+                seen.add(sig)
+                feature, regression = run_variant(f"mutant-{batch}-{n}", variant)
+                regression_passed = regression.passed and regression.tests == original.tests
+                killed = feature.behavioral_failure and feature.tests == baseline.tests and regression_passed
+                records.append({"sha256": sig, "patch": patch_for(source.root, variant), "killed": killed,
+                                "feature": feature.detail, "regression": regression.detail,
+                                "regressionPassed": regression_passed})
+            output["mutationEvidence"] = records
+            output["mutantsTotal"] = len(records)
+            output["mutantsKilled"] = sum(r["killed"] for r in records)
+            regression_preserved = all(r["regressionPassed"] for r in records)
+            output["mutationBatches"].append({"attempt": batch+1, "regressionPreserved": regression_preserved,
+                                             "records": records})
+            # A whole batch may be replaced once, solely because a variant
+            # violates original regression behavior. Never select individual
+            # killed mutants or retry a regression-valid batch with survivors.
+            if regression_preserved or batch == 1:
+                break
+            mutation_prompt += ("\nThe previous complete batch violated at least one ORIGINAL regression assertion. "
+                                "Produce a fresh complete batch preserving all original regression tests. "
+                                "No independent feature test results are available.")
         passed = output["mutantsTotal"] >= 3 and output["mutantsKilled"] / output["mutantsTotal"] >= .9
         checks.append(evidence_check("mutation_detection", passed, f"{output['mutantsKilled']}/{output['mutantsTotal']} distinct variants detected"))
         output["status"] = "accepted" if passed else "rejected"

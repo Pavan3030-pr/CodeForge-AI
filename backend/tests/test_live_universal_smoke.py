@@ -47,3 +47,17 @@ def test_live_acceptance_requires_actual_acceptance_and_zero_cost(tmp_path,monke
     assert result["passed"] is expected
     evidence=json.loads((tmp_path/"python-unittest-v1.json").read_text())["evidence"]
     assert evidence["provenance"]["fixtureOnly"] and evidence["provenance"]["notForSubmission"]
+
+
+def test_summary_includes_only_failed_checks(tmp_path,monkeypatch):
+    class Engine:
+        def __init__(self,*args): pass
+        def execute(self,*args,**kwargs):
+            return {"provenance":{"accepted":0,"attempted":1},"tasks":[{"id":"task-001","status":"rejected",
+                "referencePatch":"not in summary","checks":[{"name":"baseline","outcome":"pass","detail":"ok"},
+                {"name":"mutation_generation","outcome":"error","detail":"provider_invalid_response"}]}]}
+    monkeypatch.setattr(smoke,"Pipeline",Engine)
+    provider=SimpleNamespace(model="vendor/model:free",usage=[{"cost_usd":0,"total_tokens":100}],blocked=None)
+    result=smoke.run_profile("python-unittest-v1","a"*40,1,60000,900,provider,tmp_path)
+    assert result["rejections"]==[{"taskId":"task-001","checks":[{"name":"mutation_generation","outcome":"error","detail":"provider_invalid_response"}]}]
+    assert not result["passed"]

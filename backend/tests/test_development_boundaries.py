@@ -327,3 +327,104 @@ def test_ingest_dispatches_compiled_analysis(tmp_path,monkeypatch):
     monkeypatch.setattr(repo.subprocess,"run",run)
     conf=UniversalRunConfig.model_validate({**config().model_dump(),"adapter":"typescript-node-v1","difficulty":"mixed","authorized":True})
     assert repo.ingest(conf,tmp_path/"out",Budget(10000,60)).adapter=="typescript-node-v1"
+
+
+def test_original_regression_context_is_bounded_and_excludes_generated_tests(tmp_path):
+    from dataclasses import replace
+    source=load_source(None,tmp_path/"source",None)
+    (source.root/"tests"/"nested").mkdir()
+    (source.root/"tests"/"ignored.txt").write_text("ignore-this")
+    (source.root/"tests"/"link.py").symlink_to(source.root/"shop.py")
+    (source.root/"codeforge_checks").mkdir()
+    (source.root/"codeforge_checks"/"test_feature.py").write_text("hidden-feature")
+    (source.root/"tests"/"zz.py").write_bytes(b"x"*7000+b"\xff")
+    context=p.regression_context(source)
+    assert "OriginalTests" in context and len(context)==6000
+    assert "hidden-feature" not in context and "ignore-this" not in context and "link.py" not in context
+    java=source.root/"src/test/java"
+    java.mkdir(parents=True)
+    (java/"OriginalTest.java").write_text("original-java-test")
+    assert "original-java-test" in p.regression_context(replace(source,adapter="java-junit-v1"))
+
+@pytest.mark.parametrize("kind,expected_calls,category",[
+    ("invalid_once",2,None),("schema_once",2,None),("invalid_twice",2,"mutation_invalid_response_after_retry"),
+    ("schema_twice",2,"mutation_invalid_response_after_retry"),("rate",1,"provider_rate_limit"),
+    ("cost",1,"provider_cost_unverified"),("unknown",1,"provider_failure")])
+def test_mutation_response_retry_is_bounded_and_preserves_evidence(tmp_path,kind,expected_calls,category):
+    from codeforge.provider import ProviderFailure
+    source=load_source(None,tmp_path/"source",None)
+    calls=[]
+    class Provider(FixtureProvider):
+        def generate(self,role,prompt,budget):
+            if role!="adversarial mutation":
+                return super().generate(role,prompt,budget)
+            calls.append(prompt)
+            assert "OriginalTests" in prompt and TESTS not in prompt
+            if kind in {"rate","cost","unknown"}:
+                raise ProviderFailure({"rate":"provider_rate_limit","cost":"provider_cost_unverified","unknown":"secret-untrusted-detail"}[kind])
+            if kind.endswith("twice") or len(calls)==1:
+                if kind.startswith("schema"):
+                    return {}
+                raise ProviderFailure("provider_invalid_response")
+            return super().generate(role,prompt,budget)
+    class Sandbox:
+        def run(self,path,directory,budget):
+            if directory=="tests":
+                return Result(tests=1,exit_code=0)
+            if "baseline" in path.name or "mutant-" in path.name:
+                return Result(tests=3,failures=1,exit_code=1)
+            return Result(tests=3,exit_code=0)
+    result=p.Pipeline(Provider(),Sandbox()).generate_and_validate(source,spec(),tmp_path,0,
+        Budget(100000,60),Result(tests=1,exit_code=0))
+    assert len(calls)==expected_calls
+    assert result["repeatsPassed"]==3 and result["referencePatch"] and result["testPatch"]
+    if category:
+        assert result["status"]=="rejected" and result["checks"][-1]=={"name":"mutation_generation","outcome":"error","detail":category}
+    else:
+        assert result["status"]=="accepted" and result["mutantsKilled"]==3
+
+@pytest.mark.parametrize("mode",["replace","still_invalid","survivor","replacement_provider_failure"])
+def test_mutation_batch_replacement_is_regression_only(tmp_path,mode):
+    from codeforge.provider import ProviderFailure
+    source=load_source(None,tmp_path/"source",None)
+    calls=[]
+    class Provider(FixtureProvider):
+        def generate(self,role,prompt,budget):
+            if role=="adversarial mutation":
+                calls.append(prompt)
+                if len(calls)==2 and mode=="replacement_provider_failure":
+                    raise ProviderFailure("provider_rate_limit")
+            return super().generate(role,prompt,budget)
+    class Sandbox:
+        def run(self,path,directory,budget):
+            is_mutant="mutant-" in path.name
+            if directory=="tests":
+                if is_mutant and ("mutant-0-0" in path.name and mode!="survivor" or
+                                  "mutant-1-0" in path.name and mode=="still_invalid"):
+                    return Result(tests=1,failures=1,exit_code=1)
+                return Result(tests=1,exit_code=0)
+            if "baseline" in path.name or is_mutant and not ("mutant-0-0" in path.name and mode=="survivor"):
+                return Result(tests=3,failures=1,exit_code=1)
+            return Result(tests=3,exit_code=0)
+    result=p.Pipeline(Provider(),Sandbox()).generate_and_validate(source,spec(),tmp_path,0,
+        Budget(100000,60),Result(tests=1,exit_code=0))
+    assert len(calls)==(1 if mode=="survivor" else 2)
+    assert result["status"]==("accepted" if mode=="replace" else "rejected")
+    assert result["mutantsTotal"]==3
+    assert len(result["mutationBatches"])==(2 if mode in {"replace","still_invalid"} else 1)
+    assert result["mutationBatches"][0]["regressionPreserved"]==(mode=="survivor")
+    if mode!="survivor":
+        assert "previous complete batch violated" in calls[1] and TESTS not in calls[1]
+    if mode=="replacement_provider_failure":
+        assert result["checks"][-1]["detail"]=="provider_rate_limit"
+    else:
+        assert result["mutantsKilled"]==(3 if mode=="replace" else 2)
+
+def test_no_accepted_candidates_mark_validation_failed(monkeypatch):
+    engine=p.Pipeline(FixtureProvider(),PassingRegression())
+    monkeypatch.setattr(engine,"generate_and_validate",lambda *a:{"status":"rejected"})
+    events=[]
+    result=engine.execute(config(),"run",lambda *a:events.append(a),source_loader=load_source)
+    assert result["provenance"]["accepted"]==0
+    assert any(name=="validation" and status=="failed" for name,status,_ in events)
+    assert events[-1][:2]==("export","passed")

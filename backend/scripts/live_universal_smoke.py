@@ -105,6 +105,9 @@ def run_profile(adapter, revision, count, max_tokens, max_seconds, provider, out
         "accepted": accepted, "requested": count, "modelCalls": len(usage),
         "reportedTokens": sum(u["total_tokens"] for u in usage), "allReportedCostsZero": zero_cost,
         "providerBlocked": provider.blocked, "failure": failure,
+        "rejections": [{"taskId": task["id"], "checks": [check for check in task["checks"]
+                        if check["outcome"] != "pass"]} for task in (result or {}).get("tasks", [])
+                       if task["status"] != "accepted"],
         "passed": accepted == count and zero_cost and not provider.blocked and failure is None}
     if result:
         result["provenance"].update(sourceKind="controlled-source-fixture", fixtureOnly=True,
