@@ -180,6 +180,11 @@ network_mode = "no-network"
     (target/"tests/fail_to_pass.json").write_text(json.dumps(ids,indent=2))
     (target/"tests/pass_to_pass.json").write_text(json.dumps(regression_ids,indent=2))
     (target/"tests/baseline_skipped.json").write_text(json.dumps(skipped,indent=2))
-    for p in (target/"solution/solve.sh",target/"tests/test.sh"):
-        p.chmod(0o755)
+    # Harbor uploads these two directories into its restricted container,
+    # preserving file and directory modes. Set transfer permissions explicitly
+    # without relaxing the enclosing private task/state directory.
+    for directory in (target/"solution",target/"tests"):
+        directory.chmod(0o755)
+        for p in directory.iterdir():
+            p.chmod(0o755 if p.name in {"solve.sh","test.sh"} else 0o644)
     return {p.relative_to(target).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(target.rglob("*")) if p.is_file()}

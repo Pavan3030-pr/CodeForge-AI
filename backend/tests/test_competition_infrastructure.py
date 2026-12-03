@@ -382,3 +382,26 @@ def test_baseline_runner_readable_with_production_umask(tmp_path,monkeypatch):
         assert stat.S_IMODE((out/'baseline.json').stat().st_mode)==0o600
     finally:
         os.umask(old)
+
+
+def test_task_transfer_modes_under_production_umask(tmp_path,monkeypatch):
+    import stat
+    private=tmp_path/'private'
+    private.mkdir(mode=0o700)
+    task=private/'task'
+    monkeypatch.setattr(pack,'validate_patch',lambda *args:None)
+    spec={'title':'Permission fixture','requirements':['A','B'],'difficulty':'easy','family':'Business rules'}
+    tests='def test_a():\n    assert True\n\ndef test_b():\n    assert True\n'
+    old=os.umask(0o077)
+    try:
+        hashes=pack.write_task(private,task,spec,'fixture patch',tests,{'passed':['test_old.py::test_a'],'skipped':[]})
+        assert len(hashes)==12
+        for folder in ('tests','solution'):
+            assert stat.S_IMODE((task/folder).stat().st_mode)==0o755
+            for p in (task/folder).iterdir():
+                assert stat.S_IMODE(p.stat().st_mode)==(0o755 if p.suffix=='.sh' else 0o644)
+        assert stat.S_IMODE(task.stat().st_mode)==0o700
+        assert stat.S_IMODE(private.stat().st_mode)==0o700
+        assert stat.S_IMODE((task/'task.toml').stat().st_mode)==0o600
+    finally:
+        os.umask(old)
