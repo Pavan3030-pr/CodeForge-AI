@@ -375,3 +375,17 @@ test("universal execution selects adapter and free model without competition wri
  await page.getByRole("button",{name:"Universal Mode",exact:true}).click();await expect(page.getByRole("region",{name:"Execution monitor"})).toBeVisible();
  await auditNewView(page);await page.evaluate(()=>{location.hash="#/exports"});await expect(page.getByText("Universal evidence readiness")).toBeVisible();await expect(page.getByText(/of 8 target tasks/)).toBeVisible();expect(competitionWrites).toEqual([]);
 });
+
+test("private dataset selection and non-inference readiness diagnostics",async({page})=>{
+ await load(page);await page.evaluate(()=>{location.hash="#/exports"});
+ await page.getByLabel("Difficulty",{exact:true}).selectOption("hard");
+ await expect(page.getByRole("button",{name:"Export selected dataset"})).toBeDisabled();
+ await page.getByLabel("Difficulty",{exact:true}).selectOption("all");
+ const download=page.waitForEvent("download");await page.getByRole("button",{name:"Export selected dataset"}).click();
+ expect((await download).suggestedFilename()).toBe("codeforge-private-dataset.json");
+ await page.evaluate(()=>{location.hash="#/settings"});
+ await page.route("**/api/v1/readiness",r=>r.fulfill({status:503,json:{status:"not_ready",checks:{database:true,artifactStorage:true,git:true,docker:false,providerConfiguration:true,harbor:true},providerConnectivity:"not_checked"}}));
+ await page.getByRole("button",{name:"Check host readiness"}).click();
+ await expect(page.getByText("Host preflight blocked",{exact:true})).toBeVisible();
+ await expect(page.getByText("Provider connectivity not checked. No model calls made.")).toBeVisible();
+});

@@ -25,10 +25,27 @@ export function gateIssues(t:Task):string[]{
  for(const name of requiredChecks){const matches=t.checks.filter(c=>c.name===name);if(matches.length!==1||matches[0]?.outcome!=="pass")issues.push(name);}
  if(!t.referencePatch.trim()||!t.testPatch.trim())issues.push("missing patches");
  if(t.repeatsTotal<3||t.repeatsPassed!==t.repeatsTotal)issues.push("repeatability evidence");
- if(t.mutantsTotal===0||t.mutantsKilled/t.mutantsTotal<.9)issues.push("mutation threshold");
+ if(t.mutantsTotal<3||t.mutantsKilled/t.mutantsTotal<.9)issues.push("mutation threshold");
+ if(t.checks.some(c=>!requiredChecks.some(name=>name===c.name)&&c.outcome!=="pass"))issues.push("additional failed checks");
+ if(new Set(t.checks.map(c=>c.name)).size!==t.checks.length&&!issues.includes("additional failed checks"))issues.push("duplicate checks");
  return issues;
 }
 export const eligible=(t:Task)=>t.status==="accepted"&&gateIssues(t).length===0;
 export function families(tasks:Task[]){const counts=new Map<string,number>();for(const t of tasks)counts.set(t.family,(counts.get(t.family)??0)+1);return [...counts.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));}
 export function benchmarkSummary(results:Result[]){const models=[...new Set(results.map(r=>r.model))];return models.map(model=>{const rows=results.filter(r=>r.model===model);return {model,total:rows.length,passed:rows.filter(r=>r.outcome==="pass").length,errors:rows.filter(r=>r.outcome==="error").length,meanMs:rows.reduce((sum,r)=>sum+r.durationMs,0)/rows.length,cost:rows.every(r=>r.costUsd!==null)?rows.reduce((sum,r)=>sum+(r.costUsd??0),0):null};});}
 export function submission(e:Evidence):Evidence{const tasks=e.tasks.filter(eligible);const ids=new Set(tasks.map(t=>t.id));return {...e,tasks,benchmarks:e.benchmarks.filter(b=>ids.has(b.taskId))};}
+
+// Dataset selection never changes the original evidence or certifies authenticity.
+export function dataset(e:Evidence,family:string,difficulty:string){
+ const selected=e.tasks.filter(t=>eligible(t)&&(family==="all"||t.family===family)&&(difficulty==="all"||t.difficulty===difficulty));
+ const ids=new Set(selected.map(t=>t.id));
+ return {schemaVersion:1,kind:"private-evidence-dataset",sourceRunId:e.runId,repository:e.repository,commit:e.commit,
+ selection:{family,difficulty,eligibleOnly:true,selected:selected.length,originalTasks:e.tasks.length},
+ fixtureOnly:e.provenance?.fixtureOnly===true,provenanceVerified:false,submissionReady:false,
+ tasks:selected,benchmarks:e.benchmarks.filter(b=>ids.has(b.taskId))};
+}
+export function recordedRepeats(t:Task){
+ const rows=(t as Task&{repeatEvidence?:unknown}).repeatEvidence;
+ if(!Array.isArray(rows)||rows.length>3)return [];
+ return rows.filter((r):r is {attempt:number;feature:string;regression:string;passed:boolean}=>obj(r)&&int(r.attempt)&&r.attempt>=1&&r.attempt<=3&&text(r.feature)&&text(r.regression)&&typeof r.passed==="boolean");
+}

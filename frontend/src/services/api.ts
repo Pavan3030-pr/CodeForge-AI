@@ -49,3 +49,15 @@ export async function downloadPackage(id:string,task?:string){
  const prefix=new Uint8Array(await blob.slice(0,4).arrayBuffer());if(prefix[0]!==80||prefix[1]!==75||prefix[2]!==3||prefix[3]!==4)throw new Error("Invalid ZIP signature.");
  const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=task?task+".zip":"codeforge-five-tasks.zip";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+
+export async function checkReadiness(){
+ const res=await fetch("/api/v1/readiness",{credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json"},signal:AbortSignal.timeout(15000)});
+ if(res.status!==200&&res.status!==503)throw new Error("Readiness returned HTTP "+res.status+".");
+ if(!res.headers.get("content-type")?.includes("application/json"))throw new Error("Invalid readiness response.");
+ const data:unknown=await res.json();
+ if(!record(data)||!record(data.checks)||data.providerConnectivity!=="not_checked"||!(data.status==="ready"||data.status==="not_ready"))throw new Error("Invalid readiness response.");
+ const names=["database","artifactStorage","git","docker","providerConfiguration"];
+ const checks=data.checks;
+ if(names.some(n=>typeof checks[n]!=="boolean")||Object.entries(checks).some(([k,v])=>!([...names,"harbor"].includes(k))||typeof v!=="boolean")||(data.status==="ready")!==Object.values(checks).every(v=>v===true)||(res.status===200)!==(data.status==="ready"))throw new Error("Invalid readiness response.");
+ return {ready:data.status==="ready",checks:Object.entries(checks).map(([name,value])=>({name,passed:value===true}))};
+}

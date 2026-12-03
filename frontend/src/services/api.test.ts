@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {getAudit,getEvidence,getPassport,checkHealth,startRun} from "./api";
+import {getAudit,getEvidence,getPassport,checkHealth,checkReadiness,startRun} from "./api";
 import {competitionRun} from "../features/pipeline/competition";
 
 afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers();});
@@ -23,5 +23,22 @@ describe("API contention policy",()=>{
  it("respects long Retry-After and does not retry other status codes",async()=>{
   const fetch=vi.fn().mockImplementationOnce(async()=>busy("60")).mockImplementationOnce(async()=>unavailable());vi.stubGlobal("fetch",fetch);
   await expect(getEvidence("r")).rejects.toThrow("HTTP 429");await expect(getAudit("r")).rejects.toThrow("HTTP 503");expect(fetch).toHaveBeenCalledTimes(2);
+ });
+});
+
+describe("readiness reports",()=>{
+ const checks={database:true,artifactStorage:true,git:true,docker:true,providerConfiguration:true,harbor:true};
+ const response=(status:number,body:unknown)=>new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json"}});
+ it("reads the 503 diagnostic without calling a model",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>response(503,{status:"not_ready",checks:{...checks,docker:false},providerConnectivity:"not_checked"})));
+  expect(await checkReadiness()).toMatchObject({ready:false,checks:expect.arrayContaining([{name:"docker",passed:false}])});
+ });
+ it("rejects misleading readiness",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>response(200,{status:"ready",checks:{...checks,docker:false},providerConnectivity:"not_checked"})));
+  await expect(checkReadiness()).rejects.toThrow("Invalid readiness");
+ });
+ it("accepts consistent ready state",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>response(200,{status:"ready",checks,providerConnectivity:"not_checked"})));
+  expect((await checkReadiness()).ready).toBe(true);
  });
 });
