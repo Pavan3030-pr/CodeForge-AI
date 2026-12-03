@@ -15,6 +15,9 @@ import sys
 import tempfile
 
 BACKEND = Path(__file__).resolve().parents[1]
+# A nominal 4 GiB VM can reserve memory for the kernel and firmware.
+# Admission floor for dedicated serial execution, not a performance guarantee.
+MIN_USABLE_MEMORY = 3584 * 1024**2
 IMAGE = "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
 HARBOR_PROBE = (
     "from harbor.environments.docker.docker import DockerEnvironment; "
@@ -71,8 +74,8 @@ def preflight(context, env, *, require_empty):
                               env, 30, "Docker daemon readiness"))
     if info.get("OSType") != "linux":
         raise VerificationError("The selected Docker engine must run Linux containers.")
-    if info.get("NCPU", 0) < 2 or info.get("MemTotal", 0) < 4 * 1024**3:
-        raise VerificationError("Allocate at least 2 CPUs and 4 GiB of memory to this Docker runtime.")
+    if info.get("NCPU", 0) < 2 or info.get("MemTotal", 0) < MIN_USABLE_MEMORY:
+        raise VerificationError("Allocate at least 2 CPUs and 3584 MiB of usable memory (nominal 4 GiB or larger) to this Docker runtime.")
     checked(["docker", "compose", "version"], env, 15, "Docker Compose")
     if require_empty and checked(["docker", "ps", "-q"], env, 15, "Active-container inventory"):
         raise VerificationError("The selected context has running containers. Use a dedicated runtime; "

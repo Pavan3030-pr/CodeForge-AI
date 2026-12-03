@@ -11,6 +11,8 @@ import subprocess
 import sys
 
 GIB = 1024**3
+# Match the local verification admission floor for a nominal 4 GiB VM.
+MIN_USABLE_MEMORY = 3584 * 1024**2
 
 
 def command(args):
@@ -84,12 +86,13 @@ def security_preflight(state):
 
 def inspect(state):
     architecture = platform.machine()
+    memory = memory_bytes()
     checks = {
         "linux": platform.system() == "Linux",
         "supportedArchitecture": architecture in {"x86_64", "aarch64"},
         "python312": sys.version_info[:2] == (3, 12),
         "cpuAtLeast2": (os.cpu_count() or 0) >= 2,
-        "memoryAtLeast4GiB": memory_bytes() >= 4 * GIB,
+        "memoryAtLeast3584MiB": memory >= MIN_USABLE_MEMORY,
         "stateWritableAnd20GiBFree": storage(state),
         "git": shutil.which("git") is not None,
         "dockerDaemon": command(["docker", "info"]),
@@ -105,6 +108,7 @@ def inspect(state):
         configured = False
     return {"hostReady": all(checks.values()), "checks": checks,
             "architecture": architecture, "providerConfigured": configured,
+            "usableMemoryBytes": memory, "minimumUsableMemoryBytes": MIN_USABLE_MEMORY,
             "security":security_preflight(state),
             "providerConnectivity": "not_checked",
             "scope": "host prerequisites only; ARM image compatibility and actual Harbor trials not verified"}

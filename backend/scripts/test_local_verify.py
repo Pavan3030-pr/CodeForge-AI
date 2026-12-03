@@ -30,7 +30,7 @@ class LocalVerificationTests(unittest.TestCase):
         if args[1:3] == ["context", "show"]:
             return "orbstack"
         if args[1] == "info":
-            return json.dumps({"OSType": "linux", "NCPU": 10, "MemTotal": 8 * 1024**3,
+            return json.dumps({"OSType": "linux", "NCPU": 10, "MemTotal": self.memory,
                                "Architecture": "aarch64"})
         if args[1:3] == ["ps", "-q"]:
             return self.active
@@ -46,6 +46,7 @@ class LocalVerificationTests(unittest.TestCase):
         self.calls = []
         self.active = ""
         self.capable = True
+        self.memory = 8 * 1024**3
 
     def test_incompatible_kernel_stops_before_offline_container(self):
         self.capable = False
@@ -73,6 +74,22 @@ class LocalVerificationTests(unittest.TestCase):
         self.assertIn(verify.IMAGE, args)
         self.assertIn("ALL", args)
         self.assertIn("no-new-privileges", args)
+
+    def test_nominal_four_gib_vm_with_reserved_memory_still_requires_real_probes(self):
+        self.memory = 4042772480
+        with patch.object(verify, "version", return_value="0.25.0"), \
+             patch.object(verify, "checked", side_effect=self.checked):
+            verify.preflight("orbstack", {}, require_empty=True)
+        self.assertTrue(any(verify.HARBOR_PROBE in args for args in self.calls))
+        self.assertIn("--network", self.calls[-1])
+
+    def test_memory_below_usable_floor_is_rejected(self):
+        self.memory = verify.MIN_USABLE_MEMORY - 1
+        with patch.object(verify, "version", return_value="0.25.0"), \
+             patch.object(verify, "checked", side_effect=self.checked):
+            with self.assertRaisesRegex(verify.VerificationError, "3584 MiB"):
+                verify.preflight("orbstack", {}, require_empty=True)
+        self.assertFalse(any(verify.HARBOR_PROBE in args for args in self.calls))
 
     def test_wrong_harbor_version_never_invokes_docker(self):
         with patch.object(verify, "version", return_value="0.24.0"), \

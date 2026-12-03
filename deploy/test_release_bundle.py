@@ -237,6 +237,15 @@ class ReleaseTests(unittest.TestCase):
                         bundle.stage(p,releases,m["commit"])
                     releases.chmod(0o700)
 
+    def test_preflight_memory_accounts_for_nominal_vm_reservations(self):
+        for measured,expected in ((4042772480,True),(host.MIN_USABLE_MEMORY,True),(host.MIN_USABLE_MEMORY-1,False)):
+            with patch.object(host,"command",return_value=True), \
+                 patch.object(host,"memory_bytes",return_value=measured):
+                report=host.inspect(Path("/nonexistent"))
+            self.assertEqual(report["checks"]["memoryAtLeast3584MiB"],expected)
+            self.assertEqual(report["usableMemoryBytes"],measured)
+            self.assertEqual(report["minimumUsableMemoryBytes"],host.MIN_USABLE_MEMORY)
+
     def test_preflight_missing_prerequisites_and_provider(self):
         with patch.object(host, "command", return_value=False), \
              patch.object(host, "package_version", return_value=""), \
