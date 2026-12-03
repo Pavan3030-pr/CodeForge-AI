@@ -7,3 +7,6 @@ export function Status({value}:{value:string}){return <span className={"status s
 export function Meter({value,label}:{value:number;label:string}){return <div className="meter"><div className="meter-label"><span>{label}</span><strong>{value.toFixed(1)}%</strong></div><div className="meter-track" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.max(0,Math.min(100,value))}><span style={{width:Math.max(0,Math.min(100,value))+"%"}}/></div></div>;}
 
 export function GateStatus({task}:{task:Task}){const ok=eligible(task);return <span className={"gate-status "+(ok?"gate-eligible":"gate-blocked")}>{ok?<ShieldCheck size={15}/>:<ShieldAlert size={15}/>} {ok?"Eligible":"Blocked"}</span>;}
+
+/** A consistent, evidence-only summary strip. Unknown values remain explicit. */
+export function MetricStrip({label,items}:{label:string;items:readonly {label:string;value:ReactNode;note?:string}[]}){return <section aria-label={label} className={"metric-strip"+(items.length===4?" metric-strip-four":"")}>{items.map(item=><article key={item.label}><span>{item.label}</span><strong>{item.value}</strong>{item.note&&<small>{item.note}</small>}</article>)}</section>}

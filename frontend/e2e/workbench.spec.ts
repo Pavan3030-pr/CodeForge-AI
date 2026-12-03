@@ -107,13 +107,13 @@ test("approved light product identity and actual evidence overview",async({page}
 
 test("illustrative workflow is accessible and factory workflow is visible",async({page})=>{await page.goto("/");const preview=page.getByLabel("Illustrative evaluation workflow");await expect(preview).toBeVisible();await expect(preview.getByRole("listitem")).toHaveCount(5);await expect(preview.getByText("Methodology preview · no live execution results")).toBeVisible();await auditNewView(page);await page.goto("/#/factory");await expect(page.getByLabel("Generation workflow")).toBeVisible();await expect(page.getByLabel("Generation workflow").getByText("Configure",{exact:true})).toBeVisible();await expect(page.locator(".top-new")).toHaveCSS("background-color","rgb(118, 40, 64)");});
 
-test("approved submission artwork and honest package readiness",async({page})=>{
+test("submission readiness is evidence-first without decorative artwork",async({page})=>{
  await load(page);await page.evaluate(()=>{location.hash="#/exports"});
  await expect(page.getByRole("heading",{name:"Package readiness"})).toBeVisible();
  await expect(page.getByText("1 of 5 target tasks client-gate eligible")).toBeVisible();
  await expect(page.getByText("Independent release approval required")).toBeVisible();
- const art=page.locator(".package-art");
- await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>[el.naturalWidth,el.naturalHeight])).toEqual([248,266]);
+ await expect(page.locator(".submission-visual img")).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Export eligible records"})).toBeEnabled();
  await auditNewView(page);
 });
 test("family chart differentiates failure from missing attempts",async({page})=>{
@@ -297,3 +297,17 @@ test("landing hydrates the real example and preserves navigation without React e
   await expect(page.getByRole("heading",{name:"Task factory",exact:true})).toBeVisible();
   await expect(page.getByText("Loading workspace…",{exact:true})).toHaveCount(0);
  });
+
+// Every evidence page must use the same summary surface and preserve real values.
+test("shared metric strip remains consistent across populated evidence views",async({page})=>{
+ await load(page);
+ for(const [route,label,count] of [["workspace","Run metrics",4],["validation","Validation metrics",3],["inspector","Task quality metrics",3],["benchmarks","Evaluation metrics",4],["diversity","Diversity metrics",3],["reports","Quality metrics",3]] as const){
+  await page.evaluate(r=>{location.hash="#/"+r},route);
+  const region=page.getByRole("region",{name:label,exact:true});
+  await expect(region).toBeVisible();
+  await expect(region.locator("article")).toHaveCount(count);
+  await expect(region).toHaveCSS("background-color","rgb(250, 249, 246)");
+  await expect(region.locator("article strong").first()).toHaveCSS("color","rgb(37, 36, 41)");
+  expect(await region.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+ }
+});
