@@ -328,7 +328,7 @@ test("compatibility scan uses pinned source paths without claiming universal exe
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
 });
 
-test("manifest report reads pinned content, persists and exports actual declarations",async({page})=>{
+test("manifest report reads pinned content, persists and exports actual declarations",async({page},testInfo)=>{
  const manifest=JSON.stringify({devDependencies:{vitest:"1",typescript:"5"},workspaces:["packages/*"]});
  await page.route("https://api.github.com/repos/acme/shop/commits/main",r=>r.fulfill({json:{sha:"a".repeat(40)}}));
  await page.route("https://api.github.com/repos/acme/shop/git/trees/**",r=>r.fulfill({json:{tree:[{path:"package.json",type:"blob",size:Buffer.byteLength(manifest)}],truncated:true}}));
@@ -339,5 +339,13 @@ test("manifest report reads pinned content, persists and exports actual declarat
  const report=page.getByRole("region",{name:"Manifest compatibility report",exact:true});await expect(report).toBeVisible();await expect(report.getByText("Node package manifest, Node workspaces declared, TypeScript, Vitest",{exact:true})).toBeVisible();
  await expect(report.getByText("Partial coverage.",{exact:false})).toBeVisible();
  const d=page.waitForEvent("download");await report.getByRole("button",{name:"Download scan report"}).click();expect((await d).suggestedFilename()).toBe("codeforge-compatibility.json");
+ await page.screenshot({path:testInfo.outputPath("repository-manifest-report.png"),fullPage:true});
  await page.reload();await expect(report.getByText("Saved historical scan",{exact:false})).toBeVisible();await auditNewView(page);
+ const key="codeforge.scan.v1:https://github.com/acme/shop@main";
+ expect(await page.evaluate(k=>localStorage.getItem(k),key)).not.toBeNull();
+ await page.getByRole("button",{name:"Remove https://github.com/acme/shop at main"}).click();
+ expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBeNull();
+ await page.evaluate(k=>{localStorage.setItem(k,"orphan");localStorage.setItem("unrelated-setting","retain")},key);
+ await page.goto("/#/settings");await page.getByLabel("Confirm clearing browser drafts and run receipt").check();await page.getByRole("button",{name:"Clear local workspace records"}).click();
+ expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBeNull();expect(await page.evaluate(()=>localStorage.getItem("unrelated-setting"))).toBe("retain");
 });

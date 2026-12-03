@@ -5,7 +5,7 @@ import {BrandLink} from "../components/Brand";
 import {Landing} from "../pages/Landing";
 import {Workspace} from "../pages/Workspace";
 import {readRoute,href,type Route} from "./routes";
-import {loadDrafts,saveDrafts,type Draft} from "../features/repositories/model";
+import {loadDrafts,saveDrafts,pruneScans,type Draft} from "../features/repositories/model";
 import type {Evidence} from "../features/evidence/model";
 const groups=[{name:"WORKSPACE",items:[{route:"workspace",title:"Overview",icon:LayoutGrid},{route:"repositories",title:"Repositories",icon:GitBranch},{route:"factory",title:"Task factory",icon:Workflow},{route:"validation",title:"Validation lab",icon:FlaskConical},{route:"inspector",title:"Task inspector",icon:FileSearch}]},{name:"INTELLIGENCE",items:[{route:"benchmarks",title:"Benchmarks",icon:Boxes},{route:"diversity",title:"Diversity",icon:ChartBar},{route:"reports",title:"Quality reports",icon:FileCheck2}]},{name:"DELIVERY",items:[{route:"exports",title:"Submission",icon:Package},{route:"settings",title:"Settings",icon:SettingsIcon}]}] as const;
 const WorkbenchRoutes=lazy(()=>import("./WorkbenchRoutes"));
@@ -20,7 +20,7 @@ export function App({initialRoute,initialWorkbench}:{initialRoute:Route;initialW
  const [route,setRoute]=useState<Route>(initialRoute);const [drafts,setDrafts]=useState(()=>{try{return loadDrafts(localStorage)}catch{return []}});const [menu,setMenu]=useState(false);const [error,setError]=useState("");const [evidence,setEvidence]=useState<Evidence|null>(null);const [source,setSource]=useState("");const [selected,setSelected]=useState("");const menuButton=useRef<HTMLButtonElement>(null);
  useEffect(()=>{const update=()=>{setRoute(readRoute(location.hash));setMenu(false);window.scrollTo(0,0)};window.addEventListener("hashchange",update);if(readRoute(location.hash)!==initialRoute)update();return()=>window.removeEventListener("hashchange",update)},[initialRoute]);
  useEffect(()=>{if(!menu)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape"){setMenu(false);menuButton.current?.focus()}};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close)},[menu]);
- function change(d:Draft[]){setDrafts(d);try{saveDrafts(localStorage,d);setError("")}catch{setError("Browser storage unavailable. Changes will be lost on refresh.")}}
+ function change(d:Draft[]){setDrafts(d);try{saveDrafts(localStorage,d);pruneScans(localStorage,d);setError("")}catch{setError("Browser storage unavailable. Changes will be lost on refresh.")}}
  function receive(e:Evidence,s:"file"|"api"){setEvidence(e);setSource(s==="file"?"Imported JSON · unverified provenance":"API response · reported evidence");setSelected(e.tasks[0]?.id??"");}
  function inspect(id:string){setSelected(id);location.hash=href("inspector");}
  if(route==="home")return <Landing/>;

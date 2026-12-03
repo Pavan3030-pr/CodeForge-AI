@@ -9,3 +9,7 @@ export function makeDraft(url:string,ref:string,now=new Date()):Draft {const err
 const key="codeforge.drafts.v1";
 export function loadDrafts(storage:Pick<Storage,"getItem">):Draft[]{try{const raw:unknown=JSON.parse(storage.getItem(key)??"[]");if(!Array.isArray(raw))return [];return raw.filter((d):d is Draft=>d!==null&&typeof d==="object"&&typeof d.url==="string"&&typeof d.ref==="string"&&typeof d.createdAt==="string"&&!validate(d.url,d.ref));}catch{return [];}}
 export function saveDrafts(storage:Pick<Storage,"setItem">,drafts:Draft[]){storage.setItem(key,JSON.stringify(drafts));}
+const scanPrefix="codeforge.scan.v1:";
+export const scanKey=(draft:Draft)=>scanPrefix+draft.url+"@"+draft.ref;
+/** Remove reports belonging to deleted drafts, including orphaned records. */
+export function pruneScans(storage:Pick<Storage,"length"|"key"|"removeItem">,drafts:Draft[]){const keep=new Set(drafts.map(scanKey));for(let i=storage.length-1;i>=0;i--){const k=storage.key(i);if(k?.startsWith(scanPrefix)&&!keep.has(k))storage.removeItem(k);}}

@@ -1,7 +1,7 @@
 import {compatibility} from "./compatibility";
 import {readSource,type SourceSnapshot} from "../../services/repository";
 import {checkHealth,checkCompetition} from "../../services/api";
-import type {Draft} from "./model";
+import {scanKey,type Draft} from "./model";
 
 export type Finding={path:string;signals:string[]};
 export type ScanReport={version:1;url:string;ref:string;commit:string;scannedAt:string;partial:boolean;files:number;modules:string[];candidateCount:number;findings:Finding[];unread:string[];adapter:string};
@@ -50,11 +50,10 @@ export async function deepScan(draft:Draft,snapshot:SourceSnapshot):Promise<Scan
  if(review.pinned){try{const health=await checkHealth();await checkCompetition();adapter=health.mode==="competition"&&health.adapter==="click-harbor-0.25.0"?"Click adapter reported by backend; execution not tested":"Backend profile mismatch";}catch{adapter="Backend availability not confirmed";}}
  return {version:1,url:draft.url,ref:draft.ref,commit:snapshot.commit,scannedAt:new Date().toISOString(),partial:!!snapshot.partial||all.length>selected.length||unread.length>0,files:review.inspectedFiles,modules:[...new Set(all.map(f=>f.path.includes("/")?f.path.slice(0,f.path.lastIndexOf("/")):"."))].slice(0,30),candidateCount:all.length,findings,unread,adapter};
 }
-const cacheKey=(d:Draft)=>"codeforge.scan.v1:"+d.url+"@"+d.ref;
 const strings=(v:unknown,n:number):v is string[]=>Array.isArray(v)&&v.length<=n&&v.every(x=>typeof x==="string"&&x.length<=1024);
 export function loadScan(d:Draft):ScanReport|null{
- try{const raw=localStorage.getItem(cacheKey(d));if(!raw||raw.length>65536)return null;const v:unknown=JSON.parse(raw);
+ try{const raw=localStorage.getItem(scanKey(d));if(!raw||raw.length>65536)return null;const v:unknown=JSON.parse(raw);
  if(!object(v)||v.version!==1||v.url!==d.url||v.ref!==d.ref||typeof v.commit!=="string"||!/^[a-f0-9]{40}$/i.test(v.commit)||typeof v.scannedAt!=="string"||!Number.isFinite(Date.parse(v.scannedAt))||typeof v.partial!=="boolean"||!Number.isInteger(v.files)||!Number.isInteger(v.candidateCount)||!strings(v.modules,30)||!strings(v.unread,8)||typeof v.adapter!=="string"||v.adapter.length>200||!Array.isArray(v.findings)||v.findings.length>8||!v.findings.every(f=>object(f)&&typeof f.path==="string"&&f.path.length<=1024&&strings(f.signals,16)))return null;
  return v as ScanReport;}catch{return null;}
 }
-export function saveScan(d:Draft,r:ScanReport){try{localStorage.setItem(cacheKey(d),JSON.stringify(r));return true;}catch{return false;}}
+export function saveScan(d:Draft,r:ScanReport){try{localStorage.setItem(scanKey(d),JSON.stringify(r));return true;}catch{return false;}}
