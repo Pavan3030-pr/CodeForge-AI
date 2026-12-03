@@ -327,3 +327,17 @@ test("compatibility scan uses pinned source paths without claiming universal exe
  await auditNewView(page);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
 });
+
+test("manifest report reads pinned content, persists and exports actual declarations",async({page})=>{
+ const manifest=JSON.stringify({devDependencies:{vitest:"1",typescript:"5"},workspaces:["packages/*"]});
+ await page.route("https://api.github.com/repos/acme/shop/commits/main",r=>r.fulfill({json:{sha:"a".repeat(40)}}));
+ await page.route("https://api.github.com/repos/acme/shop/git/trees/**",r=>r.fulfill({json:{tree:[{path:"package.json",type:"blob",size:Buffer.byteLength(manifest)}],truncated:true}}));
+ await page.route("https://api.github.com/repos/acme/shop/contents/**",r=>r.fulfill({json:{encoding:"base64",content:Buffer.from(manifest).toString("base64"),size:Buffer.byteLength(manifest)}}));
+ await page.goto("/#/repositories");await page.getByLabel("GitHub repository URL").fill("https://github.com/acme/shop");await page.getByRole("button",{name:"Save repository draft"}).click();await page.getByRole("button",{name:"Inspect public source"}).click();
+ await expect(page.getByText("Partial source tree.",{exact:false})).toBeVisible();
+ await page.getByRole("button",{name:"Inspect build manifests"}).click();
+ const report=page.getByRole("region",{name:"Manifest compatibility report",exact:true});await expect(report).toBeVisible();await expect(report.getByText("Node package manifest, Node workspaces declared, TypeScript, Vitest",{exact:true})).toBeVisible();
+ await expect(report.getByText("Partial coverage.",{exact:false})).toBeVisible();
+ const d=page.waitForEvent("download");await report.getByRole("button",{name:"Download scan report"}).click();expect((await d).suggestedFilename()).toBe("codeforge-compatibility.json");
+ await page.reload();await expect(report.getByText("Saved historical scan",{exact:false})).toBeVisible();await auditNewView(page);
+});
