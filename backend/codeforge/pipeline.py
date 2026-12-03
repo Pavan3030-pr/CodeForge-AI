@@ -16,7 +16,7 @@ from .provider import Provider, ProviderFailure
 
 FEATURES = {
     "python-unittest-v1": ("test_feature.py", "unittest", "a full Python unittest module"),
-    "typescript-node-v1": ("feature.cjs", "TypeScript + Node assert/strict", "CommonJS module.exports = [three synchronous functions], each uses node:assert/strict and imports compiled APIs from ../src; functions throw AssertionError for incorrect behavior"),
+    "typescript-node-v1": ("feature.cjs", "TypeScript + Node assert/strict", "CommonJS module.exports = [three synchronous functions], each uses node:assert/strict and imports explicit compiled .js module paths listed below; functions return undefined and throw AssertionError for incorrect behavior"),
     "cpp-ctest-v1": ("feature.cpp", "C++17", "a C++ source defining bool codeforge_case(int index), with three independent cases for indexes 0,1,2; return false only for behavioral mismatch; include existing public headers or declare public functions; no main"),
     "java-junit-v1": ("CodeForgeFeatureTest.java", "Java JUnit 5", "one default-package public class CodeForgeFeatureTest with exactly three JUnit Jupiter @Test methods; import existing public APIs and use JUnit assertions"),
 }
@@ -175,7 +175,7 @@ class Pipeline:
                                      "configuration": config.model_dump(), "model": getattr(self.provider, "model", "unspecified"),
                                      "mutationPolicy": "3–5 distinct scoped variants; assertion-only failures with regression preserved; 90% threshold; at most one complete replacement batch for regression incompatibility, never for surviving feature mutants",
                                      "limitations": ["Solver uses isolated context; one observed trial per accepted task is not a controlled leaderboard", "Normalized requirements duplicate detection is not semantic proof",
-                                                     "Untrusted code can falsify process reports; Docker is not a hardened hostile multi-tenant boundary"]}}
+                                                     "Untrusted code can falsify process reports; Docker is not a hardened hostile multi-tenant boundary", "Mutation generation requests in-domain non-equivalence but does not prove semantic non-equivalence"]}}
             stage("export", "passed", "Evidence assembled with observed solver outcomes")
             return result
 
@@ -210,18 +210,27 @@ class Pipeline:
             "Implement all specified edge cases and numeric precision exactly; avoid floating-point rearrangements "
             "that introduce representational errors. Do not invent unspecified rounding or change existing behavior.", budget)))
         # Independent context: no generated reference code or mutations are included.
-        test = TestSource.model_validate(self.provider.generate("independent test",
-            prompt + "\nWrite independent tests as JSON {code: full test source}. Contract: " + test_contract + ". "
+        test_prompt = (prompt + "\nWrite independent tests as JSON {code: full test source}. Contract: " + test_contract + ". "
             "Import existing public APIs. Assert required behaviors including edge cases. "
             "For approximate floating-point requirements use the specified tolerance and verify finiteness. "
             "For explicit exact or rounded numeric results assert the required value exactly. "
             "Do not silently weaken exact numeric requirements or invent additional rounding rules. "
             "Baseline must fail by assertion rather than missing imports, and reference must pass. "
-            "Do not use network, subprocesses, test skips, mocks of implementation, or filesystem manipulation.", budget)).code
-        if not test.endswith("\n"):
-            test += "\n"
-        if source.adapter == "python-unittest-v1":
-            ast.parse(test)
+            "Do not use network, subprocesses, test skips, mocks of implementation, or filesystem manipulation.")
+        if source.adapter == "typescript-node-v1":
+            modules = ["../" + str(Path(path).with_suffix(".js").as_posix()) for path in source.editable]
+            test_prompt += ("\nCompiled CommonJS modules accessible from feature.cjs: " + json.dumps(modules)
+                            + ". Use an exact existing listed path, e.g. require('../src/example.js') only if listed. "
+                            "Do not import a directory such as ../src, guess an index module, use .ts imports, "
+                            "ESM imports or third-party packages. Export exactly three synchronous functions; no node:test registration.")
+        def generate_test(instruction):
+            code = TestSource.model_validate(self.provider.generate("independent test", instruction, budget)).code
+            if not code.endswith("\n"):
+                code += "\n"
+            if source.adapter == "python-unittest-v1":
+                ast.parse(code)
+            return code
+        test = generate_test(test_prompt)
         output = {"referencePatch": patch_for(source.root, ref),
                   "testPatch": patch_for(source.root, {"codeforge_checks/" + filename: test}),
                   "checks": [], "mutantsKilled": 0, "mutantsTotal": 0, "repeatsPassed": 0,
@@ -238,6 +247,25 @@ class Pipeline:
                     shutil.rmtree(path)
         baseline, _ = run_variant("baseline", {})
         checks = output["checks"]
+        # A generated feature test that could not execute any tests may be
+        # regenerated once, before reference or mutant outcomes are available.
+        # Never repair a passing baseline or an observed behavioral failure.
+        if source.adapter == "typescript-node-v1" and baseline.tests == 0 and baseline.errors > 0:
+            output["testRepair"] = {"originalTestPatch": output["testPatch"], "originalBaseline": baseline.detail}
+            try:
+                test = generate_test(test_prompt + "\nThe first test module did not execute any cases. "
+                    "Regenerate the entire independent test module using the exact compiled import paths and export contract. "
+                    "Keep all original behavioral requirements and edge cases; do not remove assertions to avoid errors.")
+            except ProviderFailure as exc:
+                checks.append({"name": "test_generation", "outcome": "error", "detail": safe_provider_category(exc)})
+                return output
+            except ValidationError:
+                checks.append({"name": "test_generation", "outcome": "error", "detail": "Invalid repaired test response"})
+                return output
+            output["testPatch"] = patch_for(source.root, {"codeforge_checks/" + filename: test})
+            baseline, _ = run_variant("baseline-repair", {})
+            output["testRepair"]["repairedBaseline"] = baseline.detail
+
         checks.append(evidence_check("baseline_feature", baseline.behavioral_failure, baseline.detail))
         feature_ok = regression_ok = True
         repeat_records = []
@@ -266,6 +294,11 @@ class Pipeline:
             "Each variant must preserve EVERY original regression test, including default arguments, unchanged inputs, "
             "and existing public signatures. Start from the reference; alter only new feature behavior. "
             "Use small distinct changes violating explicit new requirements, not unrelated legacy behavior. "
+            "Before emitting each variant, reason about a concrete input WITHIN the specified domain for which its "
+            "observable output or required exception differs from the reference. Do not emit semantically equivalent "
+            "variants or variants distinguishable only outside the allowed input domain. For example, changing an "
+            "integer type to a narrower type is equivalent if the specified bounds rule out overflow; choose a "
+            "different mutation. Do not expand the task domain, invent requirements, or rely on undefined behavior. "
             "Reason through every original regression assertion for each variant before responding. "
             "Do not see or alter the independent tests.")
         output["mutationBatches"] = []

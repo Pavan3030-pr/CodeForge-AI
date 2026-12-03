@@ -111,6 +111,7 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
             path.parent.mkdir(parents=True,exist_ok=True)
             path.write_text(body)
         return analyze_compiled(root,"a"*40,ident)
+    test_prompts=[]
     class Provider:
         model="deterministic-adapter-fixture"
         def generate(self,role,prompt,budget):
@@ -120,9 +121,16 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
                         "requirements":["Add the second operand twice.","Preserve result when second operand is zero."]}
             if role=="independent test":
                 assert reference not in prompt
+                test_prompts.append(prompt)
+                if ident=="typescript-node-v1":
+                    assert '"../src/total.js"' in prompt
+                    if len(test_prompts)==1:
+                        return {"code":tests.replace("../src/total.js","../src")}
+                    assert "first test module did not execute any cases" in prompt
                 return {"code":tests}
             if role=="adversarial mutation":
                 assert tests not in prompt
+                assert "WITHIN the specified domain" in prompt and "semantically equivalent" in prompt
                 variants=[reference.replace("a+b+","a+b-"),reference.replace("?0:b","?0:0"),reference.replace("?0:b","?0:1")]
                 return {"variants":[{"files":{source_path:v}} for v in variants]}
             assert role in {"reference implementation","independent solver"}
@@ -134,6 +142,13 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
     assert result["provenance"]["adapter"]==ident
     assert task["status"]=="accepted", task
     assert task["repeatsPassed"]==3 and task["mutantsKilled"]==3
+    if ident=="typescript-node-v1":
+        assert len(test_prompts)==2
+        assert "require('../src')" in task["testRepair"]["originalTestPatch"]
+        assert "0 tests" in task["testRepair"]["originalBaseline"]
+        assert "require('../src/total.js')" in task["testPatch"]
+    else:
+        assert len(test_prompts)==1 and "testRepair" not in task
     assert result["benchmarks"][0]["outcome"]=="pass"
     broken=tmp_path/"broken"
     loader(conf,broken,None)

@@ -428,3 +428,55 @@ def test_no_accepted_candidates_mark_validation_failed(monkeypatch):
     assert result["provenance"]["accepted"]==0
     assert any(name=="validation" and status=="failed" for name,status,_ in events)
     assert events[-1][:2]==("export","passed")
+
+
+@pytest.mark.parametrize("mode",["provider_error","schema_error","still_broken","baseline_passes","executed_error"])
+def test_typescript_test_repair_is_bounded_and_independent(tmp_path,mode):
+    from codeforge.provider import ProviderFailure
+    root=tmp_path/"source"
+    (root/"src").mkdir(parents=True)
+    (root/"src/shop.ts").write_text("export function total(a:number){return a;}\n")
+    source=repo.analyze_compiled(root,"a"*40,"typescript-node-v1")
+    original="export function total(a:number){return a;}\n"
+    reference="export function total(a:number){return a+1;}\n"
+    calls=[]
+    first="const m=require('../src'); module.exports=[()=>{},()=>{},()=>{}];"
+    repaired="const m=require('../src/shop.js'); module.exports=[()=>{},()=>{},()=>{}];"
+    class Provider:
+        def generate(self,role,prompt,budget):
+            if role=="reference implementation":
+                return {"files":{"src/shop.ts":reference}}
+            assert role=="independent test"
+            assert reference not in prompt and original in prompt
+            assert '"../src/shop.js"' in prompt
+            calls.append(prompt)
+            if len(calls)==1:
+                return {"code":first}
+            if mode=="provider_error":
+                raise ProviderFailure("provider_rate_limit")
+            if mode=="schema_error":
+                return {}
+            return {"code":repaired+"\n"}
+    class Sandbox:
+        def run(self,path,directory,budget):
+            if directory=="tests":
+                return Result(tests=1,exit_code=0)
+            if mode=="baseline_passes":
+                return Result(tests=3,exit_code=0)
+            if mode=="executed_error":
+                return Result(tests=3,errors=1,exit_code=2)
+            return Result(errors=1,exit_code=2,detail="0 tests; 0 assertion failures; 1 errors")
+    result=p.Pipeline(Provider(),Sandbox()).generate_and_validate(source,spec(),tmp_path,0,
+        Budget(100000,60),Result(tests=1,exit_code=0))
+    assert result["status"]=="rejected"
+    if mode in {"baseline_passes","executed_error"}:
+        assert len(calls)==1 and "testRepair" not in result
+    else:
+        assert len(calls)==2 and "testRepair" in result
+        assert "require('../src')" in result["testRepair"]["originalTestPatch"]
+        if mode in {"provider_error","schema_error"}:
+            assert result["checks"][-1]["name"]=="test_generation"
+            assert result["checks"][-1]["outcome"]=="error"
+        else:
+            assert "require('../src/shop.js')" in result["testPatch"]
+            assert "repairedBaseline" in result["testRepair"]
