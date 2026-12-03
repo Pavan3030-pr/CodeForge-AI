@@ -102,3 +102,30 @@ python deploy/release_bundle.py stage /path/to/codeforge-COMMIT.zip --releases /
 ```
 
 The staging command checks the full commit, archive inventory, each SHA-256, private parent ownership and regular-file types. It refuses overwrites and does not alter the current release, Nginx, environment or persistent database. Install the virtual environment at the resulting final path, validate host prerequisites, and only activate during a controlled stopped-worker upgrade with matching backups. Gateway CI also starts the extracted release's backend and serves its compiled frontend over authenticated HTTPS, using isolated temporary credentials and state. This is a release-package smoke test, not a real-host deployment or a live Harbor run.
+
+
+## M5 live generation verification on the existing Azure VM
+
+Use a separate staged checkout of the verified revision, not the production
+release symlink. No new VM, port, public endpoint, database or paid provider
+is needed for this smoke. Confirm that no competition jobs are active and
+do not start any during the smoke (the idle check is not a cross-process
+scheduler lock). Build the four fixed adapter images on the dedicated host
+from the matching checkout. Use the existing service account and private
+EnvironmentFile with systemd-run, never print or copy provider credentials
+into the terminal or ChatGPT. Use the existing production Python environment
+for dependencies and set PYTHONPATH to the staged backend so the smoke runs
+the intended revision. The staging checkout must be readable by codeforge.
+Run the script first without --live to check image presence, existing
+database activity, disk space and the named-free-provider configuration.
+Then explicitly authorize --live to attempt one task per adapter, serially.
+It writes mode-0600 evidence under a private directory inside the existing
+state directory, not the production database. Send only the printed summaries,
+not the complete evidence or environment file.
+
+The smoke uses real inference and containers against controlled source
+fixtures. It cannot certify arbitrary repository compatibility, semantic
+novelty, durable checkpoint recovery, or an official competition package.
+A rejected candidate is not a success; M5_LIVE_INCOMPLETE is intentional.
+No automatic paid fallback, retry, or quota bypass is allowed. A prior
+provider-only zero-cost probe does not satisfy this full-generation gate.
