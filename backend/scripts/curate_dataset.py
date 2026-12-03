@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import tempfile
 
 MAX_INPUT = 5 * 1024 * 1024
 MAX_TOTAL = 32 * 1024 * 1024
@@ -58,7 +59,7 @@ def load_run(raw):
         raise ValueError("Expected full version-1 run evidence")
     provenance = e.get("provenance")
     if (not string(e.get("repository"), 256)
-            or not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?", e["repository"])
+            or not re.fullmatch(r"https://github\.com/[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/?", e["repository"])
             or not string(e.get("runId"), 128)
             or not isinstance(e.get("commit"), str) or not re.fullmatch(r"[a-f0-9]{40}", e["commit"])
             or not isinstance(provenance, dict) or not isinstance(provenance.get("adapter"), str)
@@ -110,9 +111,6 @@ def curate(sources, family=None, difficulty=None):
                     or not all(string(r, 4096) for r in req)):
                 excluded.append({**origin, "reason": "invalid_specification"})
                 continue
-            if (family and t["family"] != family) or (difficulty and t["difficulty"] != difficulty):
-                excluded.append({**origin, "reason": "filter"})
-                continue
             normalized_req = sorted({normalized(r) for r in req})
             if len(normalized_req) != len(req):
                 excluded.append({**origin, "reason": "duplicate_requirement"})
@@ -121,8 +119,13 @@ def curate(sources, family=None, difficulty=None):
                         "adapter": provenance["adapter"], "family": normalized(t["family"]),
                         "requirements": normalized_req}
             key = digest(canonical(identity))
-            version = digest(canonical([t["referencePatch"], t["testPatch"], t["difficulty"]]))
+            # Never silently collapse case-sensitive literals or whitespace-
+            # sensitive requirements. Normalized identity is only a conflict group.
+            exact_requirements = sorted(req)
+            version = digest(canonical([t["referencePatch"], t["testPatch"], t["difficulty"],
+                                        t["family"], exact_requirements]))
             row = {"identitySha256": key, "versionSha256": version, **identity,
+                   "family": t["family"], "requirements": exact_requirements,
                    "difficulty": t["difficulty"], "title": t["title"],
                    "referencePatch": t["referencePatch"], "testPatch": t["testPatch"],
                    "sourceRecords": [origin]}
@@ -134,7 +137,11 @@ def curate(sources, family=None, difficulty=None):
     selected, conflicts = [], []
     for key, versions in sorted(candidates.items()):
         if len(versions) == 1:
-            selected.append(next(iter(versions.values())))
+            row = next(iter(versions.values()))
+            if (family and row["family"] != family) or (difficulty and row["difficulty"] != difficulty):
+                excluded.extend({**origin, "reason": "filter"} for origin in row["sourceRecords"])
+            else:
+                selected.append(row)
         else:
             conflicts.append({"identitySha256": key, "versions": [
                 {"versionSha256": version, "sourceRecords": row["sourceRecords"]}
@@ -166,8 +173,16 @@ def main():
                 raise ValueError("Input exceeds byte limit")
             raw.append(data)
         report = curate(raw, args.family, args.difficulty)
-        with os.fdopen(os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as stream:
-            stream.write(canonical(report) + b"\n")
+        # Atomic exclusive publication: a serialization or write error cannot
+        # leave a partial dataset at its final path.
+        payload = canonical(report) + b"\n"
+        with tempfile.TemporaryDirectory(dir=args.out.parent) as tmp:
+            staged = Path(tmp) / "dataset.json"
+            with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.link(staged, args.out)
         print("DATASET_CURATED", len(report["tasks"]), "records;", len(report["conflicts"]), "conflicts;",
               report["datasetSha256"])
         return 0

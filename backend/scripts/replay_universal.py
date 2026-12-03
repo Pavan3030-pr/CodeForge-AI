@@ -85,6 +85,31 @@ def replay(evidence, task_id, *, seconds=600, source_loader=ingest, sandbox=None
     mutants = task["mutationEvidence"]
     if not isinstance(mutants, list) or not 3 <= len(mutants) <= 5:
         raise ValueError("Replay requires three to five distinct variants")
+    # Accepted Universal evidence must contain the complete quality inventory.
+    # Reject inconsistent or truncated historical records before running code.
+    checks = task["checks"]
+    required = {"baseline_feature", "reference_feature", "regression", "repeatability", "mutation_detection"}
+    if (not isinstance(checks, list) or not 5 <= len(checks) <= 32
+            or any(not isinstance(c, dict) or not isinstance(c.get("name"), str)
+                   or c.get("outcome") != "pass" for c in checks)
+            or len({c["name"] for c in checks}) != len(checks)
+            or not required <= {c["name"] for c in checks}):
+        raise ValueError("Replay requires all original quality gates")
+    if (any(type(task.get(k)) is not int for k in
+            ("repeatsPassed", "repeatsTotal", "mutantsKilled", "mutantsTotal"))
+            or task["repeatsPassed"] != 3 or task["repeatsTotal"] != 3
+            or task["mutantsKilled"] != len(mutants) or task["mutantsTotal"] != len(mutants)
+            or any(not isinstance(m, dict) or m.get("killed") is not True
+                   or m.get("regressionPassed") is not True for m in mutants)):
+        raise ValueError("Replay quality counts do not match saved variants")
+    repeats = task["repeatEvidence"]
+    if (not isinstance(repeats, list) or len(repeats) != 3
+            or any(not isinstance(r, dict) or type(r.get("attempt")) is not int
+                   or r.get("passed") is not True for r in repeats)
+            or [r["attempt"] for r in repeats] != [1, 2, 3]):
+        raise ValueError("Replay repeat inventory mismatch")
+    task_digest = hashlib.sha256(json.dumps(task, sort_keys=True, ensure_ascii=False,
+                                           allow_nan=False, separators=(",", ":")).encode()).hexdigest()
     budget = Budget(1000, seconds)
     runner = sandbox if sandbox is not None else runner_for(config.adapter)
     with tempfile.TemporaryDirectory(prefix="codeforge-replay-") as tmp:
@@ -132,6 +157,7 @@ def replay(evidence, task_id, *, seconds=600, source_loader=ingest, sandbox=None
         return {"schemaVersion": 1, "kind": "universal-runtime-replay", "runId": evidence["runId"],
                 "taskId": task_id, "commit": commit, "adapter": config.adapter,
                 "referenceSha256": passport["referenceSha256"], "testSha256": passport["testSha256"],
+                "sourceTaskSha256": task_digest,
                 "originalRegression": original.detail, "checks": records,
                 "passed": passed, "modelCalls": 0, "scope": "Fresh isolated replay of supplied patches; not authenticity, novelty, live model or competition approval."}
 
@@ -150,8 +176,15 @@ def main():
         if len(raw) > 5 * 1024 * 1024:
             raise ValueError("Evidence exceeds 5 MiB")
         report = replay(json.loads(raw), args.task_id, seconds=args.seconds)
-        with os.fdopen(os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as stream:
-            json.dump(report, stream, indent=2)
+        # Publish only a completely serialized, flushed private report.
+        report["sourceEvidenceSha256"] = hashlib.sha256(raw).hexdigest()
+        with tempfile.TemporaryDirectory(dir=args.out.parent) as tmp:
+            staged = Path(tmp) / "report.json"
+            with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as stream:
+                json.dump(report, stream, indent=2, allow_nan=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.link(staged, args.out)
         print("UNIVERSAL_REPLAY_VERIFIED" if report["passed"] else "UNIVERSAL_REPLAY_FAILED")
         return 0 if report["passed"] else 2
     except Exception as exc:

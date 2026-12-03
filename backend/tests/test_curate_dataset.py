@@ -24,7 +24,7 @@ def evidence(run="a", **changes):
 
 def test_dedup_version_and_stable_order():
     a = canonical(evidence())
-    b = canonical(evidence("b", requirements=[" reject  NEGATIVE discount. ", "Subtract a valid discount."]))
+    b = canonical(evidence("b", requirements=["Reject negative discount.", "Subtract a valid discount."]))
     r = curate([a, b, a])
     assert r == curate([b, a])
     assert len(r["sourceFiles"]) == 2 and len(r["tasks"]) == 1
@@ -79,3 +79,16 @@ def test_cli_exclusive_private_output(tmp_path, monkeypatch):
     assert out.stat().st_mode & 0o777 == 0o600
     assert json.loads(initial)["kind"] == "private-curated-dataset"
     assert main() == 2 and out.read_bytes() == initial
+
+def test_case_sensitive_requirements_are_not_rewritten():
+    a = evidence(requirements=["Return the literal OK.", "Reject negative discount."])
+    b = evidence("b", requirements=["Return the literal ok.", "Reject negative discount."])
+    r = curate([canonical(a), canonical(b)])
+    assert not r["tasks"] and len(r["conflicts"]) == 1
+    single = curate([canonical(a)])
+    assert single["tasks"][0]["requirements"] == sorted(a["tasks"][0]["requirements"])
+
+
+def test_filter_cannot_hide_conflicting_versions():
+    r = curate([canonical(evidence()), canonical(evidence("b", difficulty="hard"))], difficulty="easy")
+    assert not r["tasks"] and len(r["conflicts"]) == 1
