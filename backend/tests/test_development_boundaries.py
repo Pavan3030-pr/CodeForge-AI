@@ -532,6 +532,8 @@ def test_cpp_repair_only_unusable_feature_cases(tmp_path,tests,errors,failures,r
         def generate(self,role,prompt,budget):
             if role=="reference implementation":
                 return {"files":{"src/shop.cpp":"int total(int a){return a+1;}\n"}}
+            if role=="independent test review":
+                return {"code":"bool codeforge_case(int i){return i==0; }"}
             assert role=="independent test" and "never use assert(), abort(), exit()" in prompt
             calls.append(prompt)
             return {"code":"bool codeforge_case(int i){return i==0; }"}
@@ -544,3 +546,55 @@ def test_cpp_repair_only_unusable_feature_cases(tmp_path,tests,errors,failures,r
     assert result["status"]=="rejected"
     assert len(calls)==(2 if repair_expected else 1)
     assert ("testRepair" in result)==repair_expected
+
+
+@pytest.mark.parametrize("mode",["corrected","unchanged","provider_error","invalid_response","repair_review_error"])
+def test_cpp_consistency_review_uses_spec_not_reference_or_runtime_feedback(tmp_path,mode):
+    from codeforge.provider import ProviderFailure
+    root=tmp_path/"source"
+    (root/"src").mkdir(parents=True)
+    original="int total(int price,int discount=0){return price;}\n"
+    reference="int total(int price,int discount=0){return price-price*discount/100;}\n"
+    (root/"src/shop.cpp").write_text(original)
+    source=repo.analyze_compiled(root,"a"*40,"cpp-ctest-v1")
+    task=Spec(title="Percentage discount",family="Business rules",difficulty="easy",
+              requirements=["Compute price minus the integer percentage discount.",
+                            "For total(99,10) truncate 990/100 toward zero, giving 90."])
+    bad="int total(int,int); bool codeforge_case(int i){if(total(99,10)!=89)return false;if(total(99,10)!=90)return false;return i>=0; }"
+    good=bad.replace("if(total(99,10)!=89)return false;","")
+    proposal=good if mode=="unchanged" else bad
+    calls=[]
+    executions=[]
+    class Provider:
+        def generate(self,role,prompt,budget):
+            calls.append(role)
+            if role=="reference implementation": return {"files":{"src/shop.cpp":reference}}
+            if role=="independent test": return {"code":proposal}
+            assert role=="independent test review"
+            assert reference not in prompt and proposal in prompt
+            assert "PROPOSED TEST SOURCE" in prompt and "Independently recompute" in prompt
+            assert not any("reference" in name for name in executions)
+            if mode=="provider_error" or mode=="repair_review_error" and calls.count(role)==2:
+                raise ProviderFailure("provider_rate_limit")
+            if mode=="invalid_response": return {}
+            return {"code":good}
+    class Sandbox:
+        def run(self,path,directory,budget):
+            executions.append(path.name)
+            if directory=="tests": return Result(tests=1,exit_code=0)
+            if mode=="repair_review_error": return Result(tests=3,errors=3,exit_code=2)
+            assert (path/"codeforge_checks/feature.cpp").read_text()==good+"\n"
+            # A passing baseline is rejected, even when the review succeeds.
+            return Result(tests=3,exit_code=0)
+    result=p.Pipeline(Provider(),Sandbox()).generate_and_validate(source,task,tmp_path,0,
+        Budget(100000,60),Result(tests=1,exit_code=0))
+    assert result["status"]=="rejected"
+    if mode in {"provider_error","invalid_response","repair_review_error"}:
+        assert any(c["name"]=="test_consistency_review" and c["outcome"]=="error" for c in result["checks"])
+        assert not any("reference" in name for name in executions)
+    else:
+        assert len(result["testReviews"])==1
+        assert result["testReviews"][0]["changed"]==(mode=="corrected")
+        assert "!=89" not in result["testPatch"]
+        assert ("!=89" in result["testReviews"][0]["proposedTestPatch"])==(mode=="corrected")
+        assert result["checks"][0]["name"]=="baseline_feature" and result["checks"][0]["outcome"]=="fail"

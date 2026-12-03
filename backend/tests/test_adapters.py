@@ -112,6 +112,7 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
             path.write_text(body)
         return analyze_compiled(root,"a"*40,ident)
     test_prompts=[]
+    reviews=[]
     class Provider:
         model="deterministic-adapter-fixture"
         def generate(self,role,prompt,budget):
@@ -132,6 +133,14 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
                     if len(test_prompts)==1:
                         return {"code":"#include <cstdlib>\nbool codeforge_case(int){std::abort();}"}
                     assert "first test module did not execute any cases" in prompt
+                return {"code":tests}
+            if role=="independent test review":
+                assert ident=="cpp-ctest-v1" and reference not in prompt
+                reviews.append(prompt)
+                if len(reviews)==1:
+                    assert "std::abort()" in prompt
+                    return {"code":"#include <cstdlib>\nbool codeforge_case(int){std::abort();}"}
+                assert tests in prompt
                 return {"code":tests}
             if role=="adversarial mutation":
                 assert tests not in prompt
@@ -157,6 +166,8 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
         assert "std::abort()" in task["testRepair"]["originalTestPatch"]
         assert "3 errors" in task["testRepair"]["originalBaseline"]
         assert "3 assertion failures" in task["testRepair"]["repairedBaseline"]
+        assert len(reviews)==len(task["testReviews"])==2
+        assert all(not item["changed"] for item in task["testReviews"])
     else:
         assert len(test_prompts)==1 and "testRepair" not in task
     assert result["benchmarks"][0]["outcome"]=="pass"

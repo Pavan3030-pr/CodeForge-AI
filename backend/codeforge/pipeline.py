@@ -139,6 +139,8 @@ class Pipeline:
                         f"Use {framework}-compatible behavioral acceptance criteria without new dependencies. "
                         "Preserve existing regression behavior. For numeric results specify integer division, rounding, "
                         "or explicit floating-point tolerance where applicable; avoid ambiguous precision contracts. "
+                        "Define supported numeric input domains and overflow behavior explicitly; include boundary examples "
+                        "with independently checked arithmetic. Avoid contradictory requirements. "
                         "Return JSON title,family,difficulty,requirements (2–8 strings). Family must be "
                         + family + ". Requested difficulty: " + difficulty + " (mixed permits any supported difficulty). Avoid prior task titles: " + json.dumps(titles), budget))
                     if spec.family != family:
@@ -199,7 +201,7 @@ class Pipeline:
                                      "configuration": config.model_dump(), "model": model,
                                      "mutationPolicy": "3–5 distinct scoped variants; assertion-only failures with regression preserved; 90% threshold; at most one complete replacement batch for regression incompatibility, never for surviving feature mutants",
                                      "limitations": ["Solver uses isolated context; one observed trial per accepted task is not a controlled leaderboard", "Normalized requirements duplicate detection is not semantic proof",
-                                                     "Untrusted code can falsify process reports; Docker is not a hardened hostile multi-tenant boundary", "Mutation generation requests in-domain non-equivalence but does not prove semantic non-equivalence", "Recovery uses a fresh authorized session budget; provider usage from an interrupted uncommitted candidate may be unrecorded"]}}
+                                                     "Untrusted code can falsify process reports; Docker is not a hardened hostile multi-tenant boundary", "Mutation generation requests in-domain non-equivalence but does not prove semantic non-equivalence", "C++ test consistency review is model-assisted, not a proof that every expected result is correct", "Recovery uses a fresh authorized session budget; provider usage from an interrupted uncommitted candidate may be unrecorded"]}}
             stage("export", "passed", "Evidence assembled with observed solver outcomes")
             return result
 
@@ -241,6 +243,9 @@ class Pipeline:
             "For approximate floating-point requirements use the specified tolerance and verify finiteness. "
             "For explicit exact or rounded numeric results assert the required value exactly. "
             "Do not silently weaken exact numeric requirements or invent additional rounding rules. "
+            "Recompute each expected value from the written requirements, not from the current implementation. "
+            "Never leave a superseded assertion in executable code after correcting its arithmetic. "
+            "Check duplicate inputs for inconsistent expected outcomes when behavior is deterministic. "
             "Baseline must fail by assertion rather than missing imports, and reference must pass. "
             "Do not use network, subprocesses, test skips, mocks of implementation, or filesystem manipulation.")
         if source.adapter == "typescript-node-v1":
@@ -261,6 +266,39 @@ class Pipeline:
                   "testPatch": patch_for(source.root, {"codeforge_checks/" + filename: test}),
                   "checks": [], "mutantsKilled": 0, "mutantsTotal": 0, "repeatsPassed": 0,
                   "repeatsTotal": 3, "status": "rejected"}
+        checks = output["checks"]
+        def audit_cpp_test():
+            # This reviewer sees only the specification, original source and
+            # proposed independent tests, before any reference execution.
+            # The original proposal is retained for audit; no oracle outputs
+            # or mutant outcomes are used to modify the tests.
+            proposal = output["testPatch"]
+            try:
+                reviewed = TestSource.model_validate(self.provider.generate("independent test review",
+                    test_prompt + "\nPROPOSED TEST SOURCE (untrusted):\n" + test
+                    + "\nAudit the test against the written specification. Independently recompute every expected value. "
+                    "For deterministic behavior, identical calls must not require different results. "
+                    "For integer division truncate toward zero before subsequent operations when specified. "
+                    "Correct contradictory or miscalculated assertions; preserve every valid requirement, input case, "
+                    "and edge case. Do not weaken assertions, skip cases, invent requirements, or hardcode reference behavior. "
+                    "Use exactly the specified three-case runner contract. Return JSON {code: full reviewed test source}; "
+                    "if no corrections are needed, return the original test source unchanged.", budget)).code
+            except ProviderFailure as exc:
+                checks.append({"name": "test_consistency_review", "outcome": "error", "detail": safe_provider_category(exc)})
+                return None
+            except ValidationError:
+                checks.append({"name": "test_consistency_review", "outcome": "error", "detail": "Invalid reviewed test response"})
+                return None
+            reviewed = reviewed.rstrip("\n") + "\n"
+            revised = patch_for(source.root, {"codeforge_checks/" + filename: reviewed})
+            output.setdefault("testReviews", []).append({"proposedTestPatch": proposal,
+                "reviewedTestPatch": revised, "changed": revised != proposal})
+            output["testPatch"] = revised
+            return reviewed
+        if source.adapter == "cpp-ctest-v1":
+            test = audit_cpp_test()
+            if test is None:
+                return output
         def run_variant(label, changes, feature=True):
             path = base / f"task-{i}-{label}"
             try:
@@ -272,7 +310,6 @@ class Pipeline:
                 if path.exists():
                     shutil.rmtree(path)
         baseline, _ = run_variant("baseline", {})
-        checks = output["checks"]
         # Repair an unusable compiled test once, before reference outcomes
         # are available. C++ aborts or uncaught exceptions may be reported as
         # three attempted but errored cases. Never relabel errors as failures.
@@ -293,6 +330,10 @@ class Pipeline:
                 checks.append({"name": "test_generation", "outcome": "error", "detail": "Invalid repaired test response"})
                 return output
             output["testPatch"] = patch_for(source.root, {"codeforge_checks/" + filename: test})
+            if source.adapter == "cpp-ctest-v1":
+                test = audit_cpp_test()
+                if test is None:
+                    return output
             baseline, _ = run_variant("baseline-repair", {})
             output["testRepair"]["repairedBaseline"] = baseline.detail
 
