@@ -354,3 +354,31 @@ def test_harbor_rejects_linked_result_before_parse(tmp_path,monkeypatch):
     monkeypatch.setattr(h,"command",command)
     with pytest.raises(ValueError,match="Linked evidence"):
         h.run_trial(task,"nop",out)
+
+
+def test_baseline_runner_readable_with_production_umask(tmp_path,monkeypatch):
+    import stat
+    observed,_=observation()
+    rec=observed['regression']
+    root=tmp_path/'private-state'
+    root.mkdir(mode=0o700)
+    out=root/'baseline'
+    monkeypatch.setattr(b,'verify_clone',lambda p:p)
+    monkeypatch.setattr(b,'checked',lambda *a,**kw:'')
+    def command(args,**kwargs):
+        if args[:2]==['docker','run']:
+            runner=out/'baseline-runner.py'
+            assert stat.S_IMODE(runner.stat().st_mode)==0o644
+            assert stat.S_IMODE(out.stat().st_mode)==0o700
+            assert stat.S_IMODE(root.stat().st_mode)==0o700
+            assert args[args.index('--cap-drop')+1]=='ALL'
+            assert args[args.index('--network')+1]=='none'
+            assert args[args.index('--mount')+1]==f'type=bind,source={runner.resolve()},target=/runner.py,readonly'
+        return subprocess.CompletedProcess(args,0,'CODEFORGE_PYTEST '+json.dumps(rec),'')
+    old=os.umask(0o077)
+    try:
+        monkeypatch.setattr(b,'command',command)
+        assert b.run_baseline(root,out)==rec
+        assert stat.S_IMODE((out/'baseline.json').stat().st_mode)==0o600
+    finally:
+        os.umask(old)

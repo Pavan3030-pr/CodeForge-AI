@@ -75,6 +75,11 @@ def run_baseline(root: Path, out: Path, budget=None):
     checked(["docker","build","-t",IMAGE,str(context)], timeout=budget.seconds(600) if budget else 600, log=out/"baseline-build.log")
     script = out/"baseline-runner.py"
     script.write_text(RUNNER)
+    # The root container drops DAC_OVERRIDE and DAC_READ_SEARCH. Under the
+    # production service umask (0077), the service-owned bind mount would be
+    # unreadable. Only this public, static runner needs container read access;
+    # its parent state directories and all private evidence retain their modes.
+    script.chmod(0o644)
     name="codeforge-baseline-"+uuid.uuid4().hex
     try:
         result = command(["docker","run","--name",name,"--rm","--network","none","--memory","2g","--cpus","2",
