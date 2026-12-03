@@ -1,6 +1,10 @@
 """Real container smoke contracts for each new language profile."""
 import os
+import sys
+from pathlib import Path
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from fastapi.testclient import TestClient
 from codeforge.adapters import adapter_catalog, runner_for
 from codeforge.api import create_app
@@ -171,6 +175,16 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
     else:
         assert len(test_prompts)==1 and "testRepair" not in task
     assert result["benchmarks"][0]["outcome"]=="pass"
+    # Replay actual generated evidence against a newly materialized source.
+    from replay_universal import replay
+    def pinned_loader(cfg, root, budget):
+        assert cfg.ref == result["commit"]
+        return loader(cfg, root, budget)
+    observed = replay(result, task["id"], source_loader=pinned_loader,
+                      sandbox=runner_for(ident))
+    assert observed["passed"], observed
+    assert observed["modelCalls"] == 0 and len(observed["checks"]) == 7
+    assert observed["adapter"] == ident
     broken=tmp_path/"broken"
     loader(conf,broken,None)
     feature=broken/"codeforge_checks"
