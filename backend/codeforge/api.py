@@ -17,6 +17,7 @@ from .telemetry import Metrics, RequestTelemetry
 from .pipeline import Pipeline
 from .provider import ChatProvider
 from .sandbox import DockerSandbox
+from .adapters import adapter_catalog
 from .store import Store, TERMINAL
 from .budget import RunCancelled
 from .competition import artifacts
@@ -94,6 +95,11 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
     def health():
         return {"status":"ok","mode":selected,"providerConfigured":bool(pipeline_factory or competition_factory or provider_ready()),
             "adapter":"click-harbor-0.25.0" if selected=="competition" else "python-unittest-v1"}
+
+    @app.get("/api/v1/adapters")
+    def adapters():
+        return {"schemaVersion":1,"profiles":adapter_catalog(),
+                "scope":"registered local-image profiles; runtime readiness not checked"}
 
     @app.get("/api/v1/readiness")
     def ready():

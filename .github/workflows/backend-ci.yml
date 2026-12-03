@@ -26,6 +26,11 @@ jobs:
       - run: python -m compileall -q codeforge
       - run: ruff check codeforge tests --select E9,F63,F7,F82
       - run: docker build -t codeforge-sandbox:local sandbox
+      - name: Build isolated compiled-language adapter images
+        run: |
+          for language in typescript cpp java; do
+            docker build --build-arg ADAPTER="$language" -t "codeforge-$language:local" sandbox/adapters
+          done
       - run: pytest -q --cov=codeforge --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=100
         env:
           CODEFORGE_DOCKER_TEST: '1'

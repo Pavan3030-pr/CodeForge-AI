@@ -25,17 +25,20 @@ class Result:
         return self.exit_code == 1 and self.tests > 0 and self.failures > 0 and self.errors == 0
 
 class DockerSandbox:
-    def __init__(self, image="codeforge-sandbox:local"):
+    def __init__(self, image="codeforge-sandbox:local", *, compiled=False):
         self.image = image
+        self.compiled = compiled
 
     def run(self, root: Path, directory: str, budget: Budget) -> Result:
         if directory not in {"tests", "test", "codeforge_checks"}:
             raise ValueError("Invalid test directory")
         name = "codeforge-" + uuid.uuid4().hex
+        memory, pids, scratch = {False: ("256m", "64", "/tmp:rw,noexec,nosuid,size=32m"),
+                                 True: ("768m", "128", "/tmp:rw,exec,nosuid,nodev,size=128m")}[self.compiled]
         cmd = ["docker", "run", "--pull", "never", "--name", name, "--network", "none", "--read-only",
-               "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64",
-               "--memory", "256m", "--memory-swap", "256m", "--cpus", "1",
-               "--user", "65534:65534", "--ulimit", "nofile=128:128", "--tmpfs", "/tmp:rw,noexec,nosuid,size=32m",
+               "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", pids,
+               "--memory", memory, "--memory-swap", memory, "--cpus", "1",
+               "--user", "65534:65534", "--ulimit", "nofile=128:128", "--tmpfs", scratch,
                "--log-driver", "local", "--log-opt", "max-size=1m", "--log-opt", "max-file=1", "--log-opt", "compress=false", "--mount", f"type=bind,source={root.resolve()},target=/workspace,readonly",
                self.image, directory]
         # Docker CLI and credential helpers must not inherit API/operator secrets.
