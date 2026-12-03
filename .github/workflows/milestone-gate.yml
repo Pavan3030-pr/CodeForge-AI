@@ -2,7 +2,9 @@ name: Consolidated engineering release gate
 on:
   workflow_dispatch:
   push:
-    paths: ['.github/workflows/milestone-gate.yml']
+    # Revalidate deployment documentation on the exact published revision.
+    branches: [main]
+    paths: ['README.md', 'docs/RELEASE_GATE.md', '.github/workflows/milestone-gate.yml']
 permissions:
   contents: read
 concurrency:
