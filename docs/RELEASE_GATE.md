@@ -95,3 +95,9 @@ Private dataset selection filters only gate-eligible tasks by family/difficulty 
 Frontend closeout retains the 110 KiB compressed JavaScript and 20 KiB CSS budgets. Static table headings and manifest rows share semantic renderers; readiness reuses the existing bounded transport. This avoids duplicate presentation code without raising performance thresholds.
 
 Static SVG assets retain the original 110 KiB JS and 20 KiB CSS limits plus a separate 4 KiB icon sprite limit. Gateway integration resolves fragment-free asset URLs, verifies authenticated bytes and SVG symbol inventory, and checks each distinct asset once. Dataset filters expose explicit accessible names for both desktop and mobile.
+
+## Private dataset curation and replay closeout
+
+The production archive includes the operator-only replay and dataset curation commands. Compiled adapter integration tests replay actual generated fixture evidence from TypeScript, C++, and Java, in addition to the Python replay test. Replay remains a private, credential-free command, not a public execution endpoint.
+
+Run `cd backend && .venv/bin/python scripts/curate_dataset.py /private/run-a.json /private/run-b.json --out /private/dataset.json` to create a private content-addressed dataset. Supply full version-1 run evidence, not a filtered dataset or smoke wrapper. Optional `--family` and `--difficulty` restrict selection. Identical source/revision/adapter/family/normalized-requirement identities with identical patches and difficulty collapse to one record with source lineage. Conflicting versions are quarantined rather than chosen automatically. The report records source SHA-256, exclusions, dataset digest and fixture/non-fixture/unknown claims; no claim is authenticated. This command performs no inference, patch execution, benchmark merging or submission approval. Use original evidence for execution and review.
