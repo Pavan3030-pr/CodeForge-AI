@@ -4,6 +4,21 @@ Repository-aware coding task factory for Innodata Challenge 01.
 
 CodeForge generates scoped feature specifications, reference implementations, independent tests and Harbor packages for the pinned Click source revision. It retains observed NOP/Oracle, repeatability, mutation, traceability and package-integrity evidence. The React/TypeScript workbench uses the local FastAPI service and SQLite-backed run history.
 
+## Live deployment
+
+**[Open CodeForge AI](https://codeforge-ai-production.koreacentral.cloudapp.azure.com)** — Azure, Korea Central.
+
+The compiled React frontend and FastAPI backend are served through an authenticated Nginx HTTPS gateway on a dedicated Ubuntu VM. Harbor 0.25.0 and Docker execute tasks on that host; SQLite and run artifacts use persistent storage. The demo requires an operator login; authorized judges can request access privately. The VM may be stopped outside demonstration windows to conserve student credits.
+
+Deployment evidence (3 December 2026, release [`a45643a`](https://github.com/Pavan3030-pr/CodeForge-AI/commit/a45643ae6725f50e9e23b6a63f7e52494fd033c4)):
+
+- Azure Harbor fixture: 2,434 baseline tests passed, zero failed, 25 skipped/expected failures; NOP 0.0, Oracle 1.0, three Oracle passes and three killed mutants; checkpoint recovery and evidence-tampering rejection passed.
+- Authenticated HTTPS gateway: certificate, frontend, API, and request-origin checks passed.
+- Live free-model connectivity: NVIDIA Nemotron 3 Ultra returned the expected JSON with reported inference cost of $0 for a single probe. This does not establish model availability for future requests or completion of genuine task generation.
+- [Verified production release CI](https://github.com/Pavan3030-pr/CodeForge-AI/actions/runs/47037592114).
+
+Genuine five-task generation, independent solver benchmarking and the final submission audit remain pending. External host security controls require separate verification. Never publish operator passwords, SSH keys or provider credentials.
+
 ## Quick start (Python 3.12, Node 22.12+, Docker)
 
 Use Linux or macOS with Docker Desktop configured for Linux containers. Run the backend and frontend in separate terminals.
