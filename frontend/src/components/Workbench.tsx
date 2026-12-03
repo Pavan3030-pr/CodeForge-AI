@@ -1,3 +1,4 @@
+import {Fragment} from "react";
 import type {ReactNode} from "react";
 import {eligible,type Task} from "../features/evidence/model";
 import {FileSearch,Upload,ShieldCheck,AlertCircle} from "lucide-react";
@@ -10,3 +11,7 @@ export function GateStatus({task}:{task:Task}){const ok=eligible(task);return <s
 
 /** A consistent, evidence-only summary strip. Unknown values remain explicit. */
 export function MetricStrip({label,items}:{label:string;items:readonly {label:string;value:ReactNode;note?:string}[]}){return <section aria-label={label} className={"metric-strip"+(items.length===4?" metric-strip-four":"")}>{items.map(item=><article key={item.label}><span>{item.label}</span><strong>{item.value}</strong>{item.note&&<small>{item.note}</small>}</article>)}</section>}
+
+/** Share static semantic table headers without changing table layout. */
+export function TableHead({columns}:{columns:readonly string[]}){return <thead><tr>{columns.map(label=><th key={label}>{label}</th>)}</tr></thead>}
+export function Manifest({rows}:{rows:readonly (readonly [string,ReactNode])[]}){return <dl className="manifest">{rows.map(([label,value])=><Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>}

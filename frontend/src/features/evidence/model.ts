@@ -37,12 +37,11 @@ export function submission(e:Evidence):Evidence{const tasks=e.tasks.filter(eligi
 
 // Dataset selection never changes the original evidence or certifies authenticity.
 export function dataset(e:Evidence,family:string,difficulty:string){
- const selected=e.tasks.filter(t=>eligible(t)&&(family==="all"||t.family===family)&&(difficulty==="all"||t.difficulty===difficulty));
- const ids=new Set(selected.map(t=>t.id));
+ const {tasks:selected,benchmarks}=submission({...e,tasks:e.tasks.filter(t=>(family==="all"||t.family===family)&&(difficulty==="all"||t.difficulty===difficulty))});
  return {schemaVersion:1,kind:"private-evidence-dataset",sourceRunId:e.runId,repository:e.repository,commit:e.commit,
  selection:{family,difficulty,eligibleOnly:true,selected:selected.length,originalTasks:e.tasks.length},
  fixtureOnly:e.provenance?.fixtureOnly===true,provenanceVerified:false,submissionReady:false,
- tasks:selected,benchmarks:e.benchmarks.filter(b=>ids.has(b.taskId))};
+ tasks:selected,benchmarks};
 }
 export function recordedRepeats(t:Task){
  const rows=(t as Task&{repeatEvidence?:unknown}).repeatEvidence;

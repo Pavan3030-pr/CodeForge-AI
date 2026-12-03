@@ -19,7 +19,7 @@ async function response(path:string,init?:RequestInit,accept="application/json")
   signal.throwIfAborted();
   res=await fetch("/api/v1"+path,options);
  }
- if(!res.ok){let detail="";if(res.headers.get("content-type")?.includes("application/json")){try{const data=await res.json();if(record(data)&&typeof data.detail==="string")detail=" "+data.detail.slice(0,300);}catch{/* Preserve HTTP status. */}}const hint=res.status===401?" Authenticate through the private gateway.":res.status===403?" Check the configured HTTPS origin and access permissions.":res.status===429?" The backend is busy; retry manually after the current operation.":res.status===503?" Check backend readiness before retrying.":"";throw new Error("Backend returned HTTP "+res.status+"."+detail+hint);}
+ if(!res.ok&&!(path==="/readiness"&&res.status===503)){let detail="";if(res.headers.get("content-type")?.includes("application/json")){try{const data=await res.json();if(record(data)&&typeof data.detail==="string")detail=" "+data.detail.slice(0,300);}catch{/* Preserve HTTP status. */}}const hint=res.status===401?" Authenticate through the private gateway.":res.status===403?" Check the configured HTTPS origin and access permissions.":res.status===429?" The backend is busy; retry manually after the current operation.":res.status===503?" Check backend readiness before retrying.":"";throw new Error("Backend returned HTTP "+res.status+"."+detail+hint);}
  return res;
 }
 async function request(path:string,init?:RequestInit):Promise<unknown>{
@@ -51,13 +51,13 @@ export async function downloadPackage(id:string,task?:string){
 }
 
 export async function checkReadiness(){
- const res=await fetch("/api/v1/readiness",{credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json"},signal:AbortSignal.timeout(15000)});
+ const res=await response("/readiness");
  if(res.status!==200&&res.status!==503)throw new Error("Readiness returned HTTP "+res.status+".");
  if(!res.headers.get("content-type")?.includes("application/json"))throw new Error("Invalid readiness response.");
  const data:unknown=await res.json();
  if(!record(data)||!record(data.checks)||data.providerConnectivity!=="not_checked"||!(data.status==="ready"||data.status==="not_ready"))throw new Error("Invalid readiness response.");
  const names=["database","artifactStorage","git","docker","providerConfiguration"];
- const checks=data.checks;
- if(names.some(n=>typeof checks[n]!=="boolean")||Object.entries(checks).some(([k,v])=>!([...names,"harbor"].includes(k))||typeof v!=="boolean")||(data.status==="ready")!==Object.values(checks).every(v=>v===true)||(res.status===200)!==(data.status==="ready"))throw new Error("Invalid readiness response.");
- return {ready:data.status==="ready",checks:Object.entries(checks).map(([name,value])=>({name,passed:value===true}))};
+ const checks=data.checks,entries=Object.entries(checks),ready=data.status==="ready";
+ if(names.some(n=>typeof checks[n]!=="boolean")||entries.some(([k,v])=>k!=="harbor"&&!names.includes(k)||typeof v!=="boolean")||ready!==entries.every(([,v])=>v===true)||(res.status===200)!==ready)throw new Error("Invalid readiness response.");
+ return {ready,checks:entries.map(([name,value])=>({name,passed:value===true}))};
 }
