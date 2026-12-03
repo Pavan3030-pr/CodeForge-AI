@@ -308,11 +308,12 @@ class Pipeline:
             # A whole batch may be replaced once, solely because a variant
             # violates original regression behavior. Never select individual
             # killed mutants or retry a regression-valid batch with survivors.
-            if regression_preserved or batch == 1:
+            if regression_preserved:
                 break
-            mutation_prompt += ("\nThe previous complete batch violated at least one ORIGINAL regression assertion. "
-                                "Produce a fresh complete batch preserving all original regression tests. "
-                                "No independent feature test results are available.")
+            if batch == 0:
+                mutation_prompt += ("\nThe previous complete batch violated at least one ORIGINAL regression assertion. "
+                                    "Produce a fresh complete batch preserving all original regression tests. "
+                                    "No independent feature test results are available.")
         passed = output["mutantsTotal"] >= 3 and output["mutantsKilled"] / output["mutantsTotal"] >= .9
         checks.append(evidence_check("mutation_detection", passed, f"{output['mutantsKilled']}/{output['mutantsTotal']} distinct variants detected"))
         output["status"] = "accepted" if passed else "rejected"
