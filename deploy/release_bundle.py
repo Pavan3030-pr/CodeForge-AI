@@ -69,6 +69,35 @@ def verify(archive):
         return manifest
 
 
+def verify_staged(target, manifest):
+    """Verify a fresh, uninstalled staged release against the archive manifest."""
+    target = Path(target)
+    root_info = target.lstat()
+    if not stat.S_ISDIR(root_info.st_mode) or root_info.st_mode & 0o022:
+        raise ValueError("Unsafe staged release directory")
+    expected = set(manifest["files"]) | {MANIFEST}
+    observed = set()
+    for path in target.rglob("*"):
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            if info.st_mode & 0o022:
+                raise ValueError("Writable staged directory")
+            continue
+        name = path.relative_to(target).as_posix()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_mode & 0o022 or name not in expected):
+            raise ValueError("Unexpected staged release entry")
+        observed.add(name)
+        if name == MANIFEST:
+            if json.loads(path.read_bytes()) != manifest:
+                raise ValueError("Staged manifest mismatch")
+        elif digest(path.read_bytes()) != manifest["files"][name]:
+            raise ValueError("Staged file checksum mismatch")
+    if observed != expected:
+        raise ValueError("Missing staged release file")
+    return manifest
+
+
 def stage(archive, releases, expected_commit):
     """Extract only a verified revision into a new, operator-controlled directory.
 
@@ -108,6 +137,7 @@ def stage(archive, releases, expected_commit):
                 if path.is_dir():
                     path.chmod(0o755)
             target.chmod(0o755)
+            verify_staged(target, manifest)
         except BaseException:
             shutil.rmtree(target)
             raise

@@ -26,9 +26,13 @@ def evidence_fixture(tmp_path):
             "commit": source.commit, "provenance": {"configuration": cfg.model_dump(),
             "adapter": source.adapter, "originalRegressionTests": 1}, "tasks": [{
                 "id": "task-001", "status": "accepted", "referencePatch": reference, "testPatch": test,
+                "checks": [{"name": n, "outcome": "pass"} for n in
+                           ("baseline_feature", "reference_feature", "regression", "repeatability", "mutation_detection")],
+                "repeatsPassed": 3, "repeatsTotal": 3, "mutantsKilled": 3, "mutantsTotal": 3,
+                "repeatEvidence": [{"attempt": n, "passed": True} for n in range(1, 4)],
                 "passport": {"commit": source.commit, "featureTests": 3,
                              "referenceSha256": sha(reference), "testSha256": sha(test)},
-                "mutationEvidence": [{"sha256": fingerprint(v["files"]),
+                "mutationEvidence": [{"sha256": fingerprint(v["files"]), "killed": True, "regressionPassed": True,
                     "patch": patch_for(source.root, v["files"])} for v in variants]}]}
 
 
@@ -54,6 +58,7 @@ def test_replay_is_pinned_and_reports_actual_results(tmp_path, fail):
     assert report["passed"] is not fail
     assert report["modelCalls"] == 0 and len(report["checks"]) == 7
     assert report["commit"] == evidence["commit"]
+    assert len(report["sourceTaskSha256"]) == 64
 
 
 @pytest.mark.parametrize("kind", ["hash", "duplicate", "scope", "commit", "rejected"])
@@ -87,3 +92,22 @@ def test_real_replay(tmp_path):
     e = evidence_fixture(tmp_path)
     report = replay(e, "task-001", source_loader=load_source, sandbox=runner_for("python-unittest-v1"))
     assert report["passed"], report
+
+@pytest.mark.parametrize("change", [
+    {"checks": []}, {"mutantsKilled": 2}, {"mutantsTotal": 4}, {"repeatsPassed": True},
+    {"repeatEvidence": [{"attempt": 1, "passed": True}]*3},
+])
+def test_replay_rejects_inconsistent_acceptance_claims_before_loading(tmp_path, change):
+    e = evidence_fixture(tmp_path)
+    e["tasks"][0].update(change)
+    def forbidden(*args):
+        pytest.fail("Malformed evidence reached source loading")
+    with pytest.raises(ValueError):
+        replay(e, "task-001", source_loader=forbidden, sandbox=Sandbox())
+
+
+def test_replay_rejects_mutant_without_regression_claim(tmp_path):
+    e = evidence_fixture(tmp_path)
+    e["tasks"][0]["mutationEvidence"][0]["regressionPassed"] = False
+    with pytest.raises(ValueError):
+        replay(e, "task-001", source_loader=load_source, sandbox=Sandbox())

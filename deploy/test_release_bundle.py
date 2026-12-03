@@ -234,6 +234,27 @@ class ReleaseTests(unittest.TestCase):
                     staged=releases/m["commit"]
                     self.assertEqual((staged/"frontend/dist/index.html").read_bytes(),files["frontend/dist/index.html"])
                     self.assertEqual(json.loads((staged/bundle.MANIFEST).read_text()),m)
+                    self.assertEqual(bundle.verify_staged(staged,m),m)
+                    entry=staged/"frontend/dist/index.html"
+                    content=entry.read_bytes()
+                    entry.write_bytes(b"changed")
+                    with self.assertRaisesRegex(ValueError,"checksum"):
+                        bundle.verify_staged(staged,m)
+                    entry.write_bytes(content)
+                    extra=staged/"unexpected"
+                    extra.symlink_to(entry)
+                    with self.assertRaises(ValueError):
+                        bundle.verify_staged(staged,m)
+                    extra.unlink()
+                    extra.write_bytes(b"extra")
+                    with self.assertRaises(ValueError):
+                        bundle.verify_staged(staged,m)
+                    extra.unlink()
+                    entry.unlink()
+                    with self.assertRaisesRegex(ValueError,"Missing"):
+                        bundle.verify_staged(staged,m)
+                    entry.write_bytes(content)
+                    self.assertEqual(bundle.verify_staged(staged,m),m)
                     with self.assertRaises(FileExistsError):
                         bundle.stage(p,releases,m["commit"])
                     releases.chmod(0o777)
