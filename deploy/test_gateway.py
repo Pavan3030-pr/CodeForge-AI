@@ -149,14 +149,27 @@ def main():
             assert status == 200 and b"CodeForge" in body
             assert body==(web/"index.html").read_bytes()
             if (build/"index.html").is_file():
-                assets=re.findall(rb'(?:src|href)="(/assets/[^"]+)"',body)
-                assert assets, "No compiled frontend assets"
-                for raw in assets:
-                    asset=raw.decode()
+                references=re.findall(rb'(?:src|href)="(/assets/[^"]+)"',body)
+                assert references, "No compiled frontend assets"
+                # Fragments identify SVG symbols within an asset; browsers never
+                # send them in HTTP requests. Verify each distinct file once.
+                assets={}
+                for raw in references:
+                    asset, _, fragment=raw.decode().partition("#")
+                    assert re.fullmatch(r"/assets/[a-zA-Z0-9_.-]+",asset), "Unexpected asset path"
+                    assets.setdefault(asset,set())
+                    if fragment:
+                        assert asset.endswith(".svg") and re.fullmatch(r"[a-zA-Z0-9_-]+",fragment), "Unexpected asset fragment"
+                        assets[asset].add(fragment)
+                for asset, fragments in sorted(assets.items()):
                     assert get(asset)[0]==401
                     code,asset_headers,content=get(asset,headers=basic)
                     assert code==200 and content==(web/asset.lstrip("/")).read_bytes()
                     assert "text/html" not in asset_headers["content-type"]
+                    if fragments:
+                        assert "image/svg+xml" in asset_headers["content-type"]
+                        for fragment in fragments:
+                            assert ('<symbol id="'+fragment+'"').encode() in content, "Missing SVG symbol"
                 print("PRODUCTION_FRONTEND_ASSETS_VERIFIED",len(assets))
             assert headers["cache-control"] == "no-store"
             assert headers["x-content-type-options"] == "nosniff"

@@ -378,9 +378,10 @@ test("universal execution selects adapter and free model without competition wri
 
 test("private dataset selection and non-inference readiness diagnostics",async({page})=>{
  await load(page);await page.evaluate(()=>{location.hash="#/exports"});
- await page.getByLabel("Difficulty",{exact:true}).selectOption("hard");
+ await expect(page.getByRole("combobox",{name:"Dataset family",exact:true})).toBeVisible();
+ await page.getByRole("combobox",{name:"Difficulty",exact:true}).selectOption("hard");
  await expect(page.getByRole("button",{name:"Export selected dataset"})).toBeDisabled();
- await page.getByLabel("Difficulty",{exact:true}).selectOption("all");
+ await page.getByRole("combobox",{name:"Difficulty",exact:true}).selectOption("all");
  const download=page.waitForEvent("download");await page.getByRole("button",{name:"Export selected dataset"}).click();
  expect((await download).suggestedFilename()).toBe("codeforge-private-dataset.json");
  await page.evaluate(()=>{location.hash="#/settings"});
