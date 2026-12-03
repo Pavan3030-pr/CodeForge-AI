@@ -480,3 +480,67 @@ def test_typescript_test_repair_is_bounded_and_independent(tmp_path,mode):
         else:
             assert "require('../src/shop.js')" in result["testPatch"]
             assert "repairedBaseline" in result["testRepair"]
+
+
+@pytest.mark.parametrize("mode",["repair","still_fails","provider_error","invalid_repair","baseline_passes"])
+def test_reference_repair_preserves_independent_test_and_original_attempt(tmp_path,mode):
+    from codeforge.provider import ProviderFailure
+    source=load_source(None,tmp_path/"source",None)
+    calls=[]
+    bad=REFERENCE.replace("price - discount","price")
+    class Provider(FixtureProvider):
+        def generate(self,role,prompt,budget):
+            if role=="reference implementation":
+                calls.append(prompt)
+                assert TESTS not in prompt
+                if len(calls)==1: return {"files":{"shop.py":bad}}
+                assert "Feature gate passed: False" in prompt
+                if mode=="provider_error": raise ProviderFailure("provider_rate_limit")
+                if mode=="invalid_repair": return {"files":{"unapproved.py":"pass"}}
+                return {"files":{"shop.py":REFERENCE if mode=="repair" else bad}}
+            return super().generate(role,prompt,budget)
+    class Sandbox:
+        def run(self,path,directory,budget):
+            if directory=="tests": return Result(tests=1,exit_code=0)
+            assert (path/"codeforge_checks/test_feature.py").read_text()==TESTS
+            if "baseline" in path.name and mode=="baseline_passes":
+                return Result(tests=3,exit_code=0)
+            if "baseline" in path.name or "mutant-" in path.name or (path/"shop.py").read_text()==bad:
+                return Result(tests=3,failures=1,exit_code=1)
+            return Result(tests=3,exit_code=0)
+    result=p.Pipeline(Provider(),Sandbox()).generate_and_validate(source,spec(),tmp_path,0,
+        Budget(100000,60),Result(tests=1,exit_code=0))
+    assert len(calls)==(1 if mode=="baseline_passes" else 2)
+    assert result["status"]==("accepted" if mode=="repair" else "rejected")
+    if mode=="baseline_passes":
+        assert "referenceRepair" not in result
+    else:
+        assert "referenceRepair" in result and result["referenceRepair"]["originalReferencePatch"]
+        assert not any(r["passed"] for r in result["referenceRepair"]["originalRepeatEvidence"])
+    if mode=="repair": assert result["repeatsPassed"]==3 and result["mutantsKilled"]==3
+    elif mode in {"provider_error","invalid_repair"}:
+        assert any(c["name"]=="reference_repair" and c["outcome"]=="error" for c in result["checks"])
+
+@pytest.mark.parametrize("tests,errors,failures,repair_expected",[(0,1,0,True),(3,3,0,True),(3,1,0,False),(3,2,1,False),(3,0,0,False)])
+def test_cpp_repair_only_unusable_feature_cases(tmp_path,tests,errors,failures,repair_expected):
+    root=tmp_path/"source"
+    (root/"src").mkdir(parents=True)
+    (root/"src/shop.cpp").write_text("int total(int a){return a;}\n")
+    source=repo.analyze_compiled(root,"a"*40,"cpp-ctest-v1")
+    calls=[]
+    class Provider:
+        def generate(self,role,prompt,budget):
+            if role=="reference implementation":
+                return {"files":{"src/shop.cpp":"int total(int a){return a+1;}\n"}}
+            assert role=="independent test" and "never use assert(), abort(), exit()" in prompt
+            calls.append(prompt)
+            return {"code":"bool codeforge_case(int i){return i==0; }"}
+    class Sandbox:
+        def run(self,path,directory,budget):
+            if directory=="tests": return Result(tests=1,exit_code=0)
+            return Result(tests=tests,errors=errors,failures=failures,exit_code=2 if errors else 0)
+    result=p.Pipeline(Provider(),Sandbox()).generate_and_validate(source,spec(),tmp_path,0,
+        Budget(100000,60),Result(tests=1,exit_code=0))
+    assert result["status"]=="rejected"
+    assert len(calls)==(2 if repair_expected else 1)
+    assert ("testRepair" in result)==repair_expected

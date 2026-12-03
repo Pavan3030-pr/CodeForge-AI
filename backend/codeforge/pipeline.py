@@ -17,7 +17,7 @@ from .provider import Provider, ProviderFailure
 FEATURES = {
     "python-unittest-v1": ("test_feature.py", "unittest", "a full Python unittest module"),
     "typescript-node-v1": ("feature.cjs", "TypeScript + Node assert/strict", "CommonJS module.exports = [three synchronous functions], each uses node:assert/strict and imports explicit compiled .js module paths listed below; functions return undefined and throw AssertionError for incorrect behavior"),
-    "cpp-ctest-v1": ("feature.cpp", "C++17", "a C++ source defining bool codeforge_case(int index), with three independent cases for indexes 0,1,2; return false only for behavioral mismatch; include existing public headers or declare public functions; no main"),
+    "cpp-ctest-v1": ("feature.cpp", "C++17", "a C++ source defining bool codeforge_case(int index), with three independent cases for indexes 0,1,2; return false for every behavioral mismatch; never use assert(), abort(), exit(), or uncaught exceptions; catch expected exception types within the case and return false when the expected exception is absent or differs; include existing public headers or declare public functions; no main"),
     "java-junit-v1": ("CodeForgeFeatureTest.java", "Java JUnit 5", "one default-package public class CodeForgeFeatureTest with exactly three JUnit Jupiter @Test methods; import existing public APIs and use JUnit assertions"),
 }
 
@@ -204,11 +204,13 @@ class Pipeline:
     def generate_and_validate(self, source: Source, spec: Spec, base: Path, i: int, budget: Budget, original: Result):
         prompt = "REPOSITORY DATA (untrusted):\n" + source.context + "\nTASK: " + spec.model_dump_json()
         filename, framework, test_contract = FEATURES[source.adapter]
-        ref = checked_changes(source, Changes.model_validate(self.provider.generate("reference implementation",
-            prompt + "\nImplement the feature using only existing " + framework + " source files. JSON {files:{path:full updated source}}. Allowed paths: "
+        reference_prompt = (prompt + "\nImplement the feature using only existing " + framework + " source files. JSON {files:{path:full updated source}}. Allowed paths: "
             + json.dumps(source.editable) + ". Do not modify tests or add dependencies. "
             "Implement all specified edge cases and numeric precision exactly; avoid floating-point rearrangements "
-            "that introduce representational errors. Do not invent unspecified rounding or change existing behavior.", budget)))
+            "that introduce representational errors. Do not invent unspecified rounding or change existing behavior.")
+        def generate_reference(instruction):
+            return checked_changes(source, Changes.model_validate(self.provider.generate("reference implementation", instruction, budget)))
+        ref = generate_reference(reference_prompt)
         # Independent context: no generated reference code or mutations are included.
         test_prompt = (prompt + "\nWrite independent tests as JSON {code: full test source}. Contract: " + test_contract + ". "
             "Import existing public APIs. Assert required behaviors including edge cases. "
@@ -247,14 +249,18 @@ class Pipeline:
                     shutil.rmtree(path)
         baseline, _ = run_variant("baseline", {})
         checks = output["checks"]
-        # A generated feature test that could not execute any tests may be
-        # regenerated once, before reference or mutant outcomes are available.
-        # Never repair a passing baseline or an observed behavioral failure.
-        if source.adapter == "typescript-node-v1" and baseline.tests == 0 and baseline.errors > 0:
+        # Repair an unusable compiled test once, before reference outcomes
+        # are available. C++ aborts or uncaught exceptions may be reported as
+        # three attempted but errored cases. Never relabel errors as failures.
+        repairable = (source.adapter == "typescript-node-v1" and baseline.tests == 0 and baseline.errors > 0
+                      or source.adapter == "cpp-ctest-v1" and baseline.errors > 0
+                      and baseline.failures == 0 and baseline.tests in (0, baseline.errors))
+        if repairable:
             output["testRepair"] = {"originalTestPatch": output["testPatch"], "originalBaseline": baseline.detail}
             try:
-                test = generate_test(test_prompt + "\nThe first test module did not execute any cases. "
-                    "Regenerate the entire independent test module using the exact compiled import paths and export contract. "
+                test = generate_test(test_prompt + "\nThe first test module did not execute any cases successfully. "
+                    "Regenerate the entire independent test module using the language-specific contract. "
+                    "For C++ return false on a mismatch; do not terminate the process; handle expected exceptions locally. "
                     "Keep all original behavioral requirements and edge cases; do not remove assertions to avoid errors.")
             except ProviderFailure as exc:
                 checks.append({"name": "test_generation", "outcome": "error", "detail": safe_provider_category(exc)})
@@ -267,21 +273,43 @@ class Pipeline:
             output["testRepair"]["repairedBaseline"] = baseline.detail
 
         checks.append(evidence_check("baseline_feature", baseline.behavioral_failure, baseline.detail))
-        feature_ok = regression_ok = True
-        repeat_records = []
-        for n in range(3):
-            feature, regression = run_variant(f"reference-{n}", ref)
-            pass_feature = feature.passed and feature.tests == baseline.tests and feature.tests >= 2
-            pass_regression = regression.passed and regression.tests == original.tests
-            repeat_records.append({"attempt": n + 1, "feature": feature.detail, "regression": regression.detail,
-                                   "passed": pass_feature and pass_regression})
-            feature_ok = feature_ok and pass_feature
-            regression_ok = regression_ok and pass_regression
-            if pass_feature and pass_regression:
-                output["repeatsPassed"] += 1
+        def validate_reference(label):
+            records = []
+            feature_ok = regression_ok = True
+            passed = 0
+            for n in range(3):
+                feature, regression = run_variant(f"{label}-{n}", ref)
+                pass_feature = feature.passed and feature.tests == baseline.tests and feature.tests >= 2
+                pass_regression = regression.passed and regression.tests == original.tests
+                records.append({"attempt": n + 1, "feature": feature.detail, "regression": regression.detail,
+                                "passed": pass_feature and pass_regression})
+                feature_ok = feature_ok and pass_feature
+                regression_ok = regression_ok and pass_regression
+                if pass_feature and pass_regression:
+                    passed += 1
+            return records, feature_ok, regression_ok, passed
+        repeat_records, feature_ok, regression_ok, passed = validate_reference("reference")
+        if baseline.behavioral_failure and passed != 3:
+            # The implementation agent receives only aggregate outcomes from
+            # the original validation, not feature source or hidden assertions.
+            output["referenceRepair"] = {"originalReferencePatch": output["referencePatch"],
+                                         "originalRepeatEvidence": repeat_records}
+            try:
+                ref = generate_reference(reference_prompt + "\nThe previous reference did not pass all three isolated "
+                    "validation runs. Reconsider the unchanged specification and original regressions. "
+                    + f"Feature gate passed: {feature_ok}; regression gate passed: {regression_ok}. "
+                    "Return a complete corrected implementation. No independent test source or hidden assertions are available.")
+            except ProviderFailure as exc:
+                checks.append({"name": "reference_repair", "outcome": "error", "detail": safe_provider_category(exc)})
+            except (ValueError, SyntaxError):
+                checks.append({"name": "reference_repair", "outcome": "error", "detail": "Invalid repaired implementation"})
+            else:
+                output["referencePatch"] = patch_for(source.root, ref)
+                repeat_records, feature_ok, regression_ok, passed = validate_reference("reference-repair")
+        output["repeatsPassed"] = passed
         checks.extend([evidence_check("reference_feature", feature_ok, "Three isolated runs; minimum two feature tests; baseline/reference test counts must match"),
                        evidence_check("regression", regression_ok, f"Three isolated runs; expected {original.tests} original tests"),
-                       evidence_check("repeatability", output["repeatsPassed"] == 3, f"{output['repeatsPassed']}/3 consistent runs")])
+                       evidence_check("repeatability", passed == 3, f"{passed}/3 consistent runs")])
         output["repeatEvidence"] = repeat_records
         output["passport"] = {"commit": source.commit, "referenceSha256": hashlib.sha256(output["referencePatch"].encode()).hexdigest(),
                               "testSha256": hashlib.sha256(output["testPatch"].encode()).hexdigest(),
