@@ -127,6 +127,11 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
                     if len(test_prompts)==1:
                         return {"code":tests.replace("../src/total.js","../src")}
                     assert "first test module did not execute any cases" in prompt
+                elif ident=="cpp-ctest-v1":
+                    assert "never use assert(), abort(), exit()" in prompt
+                    if len(test_prompts)==1:
+                        return {"code":"#include <cstdlib>\nbool codeforge_case(int){std::abort();}"}
+                    assert "first test module did not execute any cases" in prompt
                 return {"code":tests}
             if role=="adversarial mutation":
                 assert tests not in prompt
@@ -147,6 +152,11 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
         assert "require('../src')" in task["testRepair"]["originalTestPatch"]
         assert "0 tests" in task["testRepair"]["originalBaseline"]
         assert "require('../src/total.js')" in task["testPatch"]
+    elif ident=="cpp-ctest-v1":
+        assert len(test_prompts)==2
+        assert "std::abort()" in task["testRepair"]["originalTestPatch"]
+        assert "3 errors" in task["testRepair"]["originalBaseline"]
+        assert "3 assertion failures" in task["testRepair"]["repairedBaseline"]
     else:
         assert len(test_prompts)==1 and "testRepair" not in task
     assert result["benchmarks"][0]["outcome"]=="pass"

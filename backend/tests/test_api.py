@@ -191,3 +191,16 @@ def test_public_or_legacy_checkpoint_resume_is_blocked(tmp_path,monkeypatch):
         headers={"Origin":"https://example.com","Authorization":"Bearer "+"a"*32}
         for action in ("retry","resume"):
             assert c.post("/api/v1/runs/"+("a"*32)+"/"+action,json={},headers=headers).status_code==409
+
+def test_legacy_pipeline_does_not_persist_universal_checkpoints(tmp_path,monkeypatch):
+    from codeforge.pipeline import Pipeline
+    from test_pipeline import FixtureProvider
+    from codeforge.sandbox import DockerSandbox
+    from test_competition_api import poll
+    def execute(engine, conf, ident, stage):
+        assert engine.save_progress is None and callable(engine.checkpoint)
+        return {"runId":ident}
+    monkeypatch.setattr(Pipeline,"execute",execute)
+    with TestClient(create_app(tmp_path/"db",lambda:Pipeline(FixtureProvider(),DockerSandbox())),base_url="http://localhost:8000") as c:
+        ident=c.post("/api/v1/runs",json=config().model_dump()).json()["runId"]
+        assert poll(c,ident,{"completed"})["status"]=="completed"
