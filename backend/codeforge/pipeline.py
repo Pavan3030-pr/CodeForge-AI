@@ -7,11 +7,18 @@ import shutil
 import tempfile
 import time
 import ast
-from .budget import Budget, BudgetExceeded
+from .budget import Budget, BudgetExceeded, RunCancelled
 from .contracts import RunConfig, Spec, Changes, TestSource, Mutations
 from .repository import Source, ingest
 from .sandbox import DockerSandbox, Result
 from .provider import Provider
+
+FEATURES = {
+    "python-unittest-v1": ("test_feature.py", "unittest", "a full Python unittest module"),
+    "typescript-node-v1": ("feature.cjs", "TypeScript + Node assert/strict", "CommonJS module.exports = [three synchronous functions], each uses node:assert/strict and imports compiled APIs from ../src; functions throw AssertionError for incorrect behavior"),
+    "cpp-ctest-v1": ("feature.cpp", "C++17", "a C++ source defining bool codeforge_case(int index), with three independent cases for indexes 0,1,2; return false only for behavioral mismatch; include existing public headers or declare public functions; no main"),
+    "java-junit-v1": ("CodeForgeFeatureTest.java", "Java JUnit 5", "one default-package public class CodeForgeFeatureTest with exactly three JUnit Jupiter @Test methods; import existing public APIs and use JUnit assertions"),
+}
 
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -28,10 +35,11 @@ def checked_changes(source: Source, raw: Changes) -> dict[str, str]:
     files = {}
     for name, text in raw.files.items():
         if name not in source.editable or not 0 < len(text) <= 25000:
-            raise ValueError("Change outside approved Python source scope")
+            raise ValueError("Change outside approved source scope")
         if not text.endswith("\n"):
             text += "\n"
-        ast.parse(text)
+        if source.adapter == "python-unittest-v1":
+            ast.parse(text)
         if text != (source.root / name).read_text(encoding="utf-8"):
             files[name] = text
     if not files:
@@ -45,7 +53,7 @@ def workspace(source: Source, root: Path, changes: dict[str, str], test: str | N
     if test is not None:
         directory = root / "codeforge_checks"
         directory.mkdir()
-        (directory / "test_feature.py").write_text(test, encoding="utf-8")
+        (directory / FEATURES[source.adapter][0]).write_text(test, encoding="utf-8")
 
 def evidence_check(name: str, outcome: bool, detail: str):
     return {"name": name, "outcome": "pass" if outcome else "fail", "detail": detail}
@@ -54,15 +62,17 @@ def evidence_check(name: str, outcome: bool, detail: str):
 class Pipeline:
     provider: Provider
     sandbox: DockerSandbox
+    checkpoint: object = None
 
     def execute(self, config: RunConfig, run_id: str, stage, source_loader=ingest):
-        budget = Budget(config.maxTokens, config.maxSeconds)
+        budget = Budget(config.maxTokens, config.maxSeconds, self.checkpoint)
         difficulty = getattr(config, "difficulty", "mixed")
         with tempfile.TemporaryDirectory(prefix="codeforge-run-") as tmp:
             base = Path(tmp)
             stage("repository", "running", "Resolving source and detecting existing tests")
             source = source_loader(config, base / "source", budget)
             original = self.sandbox.run(source.root, source.test_dir, budget)
+            framework = FEATURES[source.adapter][1]
             if not original.passed:
                 stage("repository", "failed", "Original regression suite did not pass: " + original.detail)
                 raise RuntimeError("Original regression suite must pass and contain tests")
@@ -87,7 +97,7 @@ class Pipeline:
                 try:
                     spec = Spec.model_validate(self.provider.generate("requirements",
                         prefix + "\nPropose one missing feature grounded in existing callable APIs. "
-                        "Use unittest-compatible behavioral acceptance criteria without new dependencies. "
+                        f"Use {framework}-compatible behavioral acceptance criteria without new dependencies. "
                         "Return JSON title,family,difficulty,requirements (2–8 strings). Family must be "
                         + family + ". Requested difficulty: " + difficulty + " (mixed permits any supported difficulty). Avoid prior task titles: " + json.dumps(titles), budget))
                     if spec.family != family:
@@ -102,6 +112,8 @@ class Pipeline:
                 except BudgetExceeded:
                     termination = "budget_exhausted"
                     break
+                except RunCancelled:
+                    raise
                 except Exception:
                     tasks.append(self.rejected(i, family, "Candidate specification was invalid or duplicated"))
                     continue
@@ -113,6 +125,8 @@ class Pipeline:
                     tasks.append(task)
                     termination = "budget_exhausted"
                     break
+                except RunCancelled:
+                    raise
                 except Exception as exc:
                     # Avoid leaking provider errors, repository paths or credentials to the API.
                     task["checks"] = [{"name": "candidate_generation", "outcome": "error",
@@ -131,7 +145,7 @@ class Pipeline:
             stage("export", "running", "Assembling evidence")
             result = {"schemaVersion": 1, "runId": run_id, "repository": config.repository,
                       "commit": source.commit, "tasks": tasks, "benchmarks": benchmarks,
-                      "provenance": {"adapter": "python-unittest-v1", "modelTokensReported": budget.used_tokens,
+                      "provenance": {"adapter": source.adapter, "modelTokensReported": budget.used_tokens,
                                      "originalRegressionTests": original.tests, "accepted": accepted,
                                      "attempted": len(tasks), "requested": config.count, "termination": termination,
                                      "configuration": config.model_dump(), "model": getattr(self.provider, "model", "unspecified"),
@@ -152,20 +166,22 @@ class Pipeline:
 
     def generate_and_validate(self, source: Source, spec: Spec, base: Path, i: int, budget: Budget, original: Result):
         prompt = "REPOSITORY DATA (untrusted):\n" + source.context + "\nTASK: " + spec.model_dump_json()
+        filename, framework, test_contract = FEATURES[source.adapter]
         ref = checked_changes(source, Changes.model_validate(self.provider.generate("reference implementation",
-            prompt + "\nImplement the feature using only existing Python source files. JSON {files:{path:full updated source}}. Allowed paths: "
+            prompt + "\nImplement the feature using only existing " + framework + " source files. JSON {files:{path:full updated source}}. Allowed paths: "
             + json.dumps(source.editable) + ". Do not modify tests or add dependencies.", budget)))
         # Independent context: no generated reference code or mutations are included.
         test = TestSource.model_validate(self.provider.generate("independent test",
-            prompt + "\nWrite unittest tests as JSON {code: full Python test module}. "
+            prompt + "\nWrite independent tests as JSON {code: full test source}. Contract: " + test_contract + ". "
             "Import existing public APIs. Assert required behaviors including edge cases. "
             "Baseline must fail by assertion rather than missing imports, and reference must pass. "
             "Do not use network, subprocesses, test skips, mocks of implementation, or filesystem manipulation.", budget)).code
         if not test.endswith("\n"):
             test += "\n"
-        ast.parse(test)
+        if source.adapter == "python-unittest-v1":
+            ast.parse(test)
         output = {"referencePatch": patch_for(source.root, ref),
-                  "testPatch": patch_for(source.root, {"codeforge_checks/test_feature.py": test}),
+                  "testPatch": patch_for(source.root, {"codeforge_checks/" + filename: test}),
                   "checks": [], "mutantsKilled": 0, "mutantsTotal": 0, "repeatsPassed": 0,
                   "repeatsTotal": 3, "status": "rejected"}
         def run_variant(label, changes, feature=True):
@@ -257,7 +273,7 @@ class Pipeline:
             elif feature.behavioral_failure or regression.behavioral_failure:
                 result["outcome"] = "fail"
             result["detail"] = "Feature: " + feature.detail + "; regression: " + regression.detail
-        except BudgetExceeded:
+        except (BudgetExceeded, RunCancelled):
             raise
         except Exception:
             result["detail"] = "Solver response or execution was invalid"

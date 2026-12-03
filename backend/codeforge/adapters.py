@@ -11,10 +11,10 @@ _BY_ID = {p[0]: p for p in PROFILES}
 
 def adapter_catalog():
     return [{"id": ident, "language": language, "framework": framework,
-             "availability": "requires_local_image", "universalExecution": False}
+             "availability": "requires_local_image", "universalExecution": True}
             for ident, language, framework, _image, _compiled in PROFILES]
 
 def runner_for(ident):
-    """Internal execution only; the public API does not accept an adapter selector."""
+    """Select only a registered fixed image; no arbitrary command or image."""
     profile = _BY_ID[ident]
     return DockerSandbox(profile[3], compiled=profile[4])

@@ -54,7 +54,7 @@ def test_universal_api_contract_and_retry(tmp_path):
     with TestClient(create_app(tmp_path/"db", lambda:Failing()),base_url="http://localhost:8000") as c:
         payload=universal_config()
         assert c.post("/api/v1/runs",json=payload).status_code==422
-        for invalid in ({"adapter":"cpp-ctest-v1"},{"difficulty":"unknown"},{"authorized":False}):
+        for invalid in ({"adapter":"unknown"},{"difficulty":"unknown"},{"authorized":False},{"model":"vendor/paid"},{"model":""}):
             assert c.post("/api/v1/universal/runs",json=universal_config(**invalid)).status_code==422
         result=c.post("/api/v1/universal/runs",json=payload)
         assert result.status_code==202
@@ -86,3 +86,38 @@ def test_universal_success_returns_only_development_evidence(tmp_path):
         assert poll(c,ident,{"completed"})["config"]==payload
         assert c.get("/api/v1/runs/"+ident+"/evidence").json()["runId"]==ident
         assert c.get("/api/v1/runs/"+ident+"/report").status_code==409
+
+
+def test_named_free_model_selection_and_profile(monkeypatch):
+    from codeforge.api import development_engine
+    from codeforge.contracts import UniversalRunConfig
+    monkeypatch.setenv("CODEFORGE_AI_KEY","test-key")
+    monkeypatch.setenv("CODEFORGE_AI_MODEL","vendor/default:free")
+    monkeypatch.setenv("CODEFORGE_AI_ENDPOINT","https://openrouter.ai/api/v1/chat/completions")
+    for adapter in ("python-unittest-v1","typescript-node-v1","cpp-ctest-v1","java-junit-v1"):
+        engine=development_engine(UniversalRunConfig.model_validate(universal_config(adapter=adapter,model="vendor/selected:free")))
+        assert engine.provider.model=="vendor/selected:free"
+        assert engine.sandbox.compiled==(adapter!="python-unittest-v1")
+    assert development_engine(config()).provider.model=="vendor/default:free"
+    assert UniversalRunConfig.model_validate(universal_config(model=None)).model is None
+
+def test_real_pipeline_receives_cooperative_checkpoint(tmp_path, monkeypatch):
+    from codeforge.pipeline import Pipeline
+    from test_pipeline import FixtureProvider
+    from codeforge.sandbox import DockerSandbox
+    from test_competition_api import poll
+    def execute(engine, conf, ident, stage):
+        assert callable(engine.checkpoint)
+        engine.checkpoint()
+        return {"runId":ident}
+    monkeypatch.setattr(Pipeline,"execute",execute)
+    with TestClient(create_app(tmp_path/"db",lambda:Pipeline(FixtureProvider(),DockerSandbox())),base_url="http://localhost:8000") as c:
+        r=c.post("/api/v1/universal/runs",json=universal_config())
+        assert r.status_code==202
+        assert poll(c,r.json()["runId"],{"completed"})["status"]=="completed"
+
+def test_public_development_disallows_universal_execution(tmp_path,monkeypatch):
+    monkeypatch.setenv("CODEFORGE_PUBLIC_ORIGIN","https://example.com")
+    monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN","a"*32)
+    with TestClient(create_app(tmp_path/"db",lambda:Stub()),base_url="http://localhost:8000") as c:
+        assert c.post("/api/v1/universal/runs",json=universal_config(),headers={"Origin":"https://example.com","Authorization":"Bearer "+"a"*32}).status_code==409

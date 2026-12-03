@@ -9,7 +9,7 @@ from codeforge.budget import Budget
 def test_catalog_and_fixed_runner_selection(tmp_path):
     catalog = adapter_catalog()
     assert [p["language"] for p in catalog] == ["Python", "TypeScript", "C++", "Java"]
-    assert all(not p["universalExecution"] and p["availability"] == "requires_local_image" for p in catalog)
+    assert all(p["universalExecution"] and p["availability"] == "requires_local_image" for p in catalog)
     assert runner_for("python-unittest-v1").image == "codeforge-sandbox:local"
     assert not runner_for("python-unittest-v1").compiled
     assert runner_for("typescript-node-v1").compiled
@@ -65,3 +65,80 @@ def test_real_compiled_adapter_baseline_and_failure(tmp_path, ident):
         path.write_text(path.read_text().replace("a+b","a-b"))
     failed = runner.run(root, "tests", Budget(1000,60))
     assert not failed.passed and not failed.behavioral_failure and failed.errors > 0, failed
+
+
+FEATURE_FIXTURES = {
+ "typescript-node-v1": ("src/total.ts",
+    "export function total(a:number,b:number):number { return a+b; }\n",
+    "export function total(a:number,b:number):number { return a+b+(b===0?0:b); }\n",
+    """const assert=require('node:assert/strict');const {total}=require('../src/total.js');
+module.exports=[()=>assert.equal(total(2,3),8),()=>assert.equal(total(4,2),8),()=>assert.equal(total(1,4),9)];"""),
+ "cpp-ctest-v1": ("src/total.cpp","int total(int a,int b){return a+b;}\n",
+    "int total(int a,int b){return a+b+(b==0?0:b);}\n",
+    "int total(int,int); bool codeforge_case(int i){return i==0?total(2,3)==8:i==1?total(4,2)==8:total(1,4)==9;}"),
+ "java-junit-v1": ("src/main/java/Total.java",
+    "public class Total { static int add(int a,int b){return a+b;} }\n",
+    "public class Total { static int add(int a,int b){return a+b+(b==0?0:b);} }\n",
+    """import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+public class CodeForgeFeatureTest {
+@Test void first(){assertEquals(8,Total.add(2,3));}
+@Test void second(){assertEquals(8,Total.add(4,2));}
+@Test void third(){assertEquals(9,Total.add(1,4));}
+}""")
+}
+
+@pytest.mark.skipif(os.getenv("CODEFORGE_DOCKER_TEST")!="1",reason="Requires real adapter containers")
+@pytest.mark.parametrize("ident",list(FEATURE_FIXTURES))
+def test_compiled_generation_full_independent_validation(tmp_path,ident):
+    from codeforge.pipeline import Pipeline, FEATURES
+    from codeforge.repository import analyze_compiled
+    from codeforge.contracts import UniversalRunConfig
+    from test_contracts import config
+    source_path, original, reference, tests=FEATURE_FIXTURES[ident]
+    files=dict(FIXTURES[ident])
+    if ident=="typescript-node-v1":
+        files["tests/total.test.cjs"]=files["tests/total.test.cjs"].replace("total(2,3),5","total(5,0),5")
+    elif ident=="cpp-ctest-v1":
+        files["tests/total.cpp"]=files["tests/total.cpp"].replace("total(2,3)==5","total(5,0)==5")
+    else:
+        files["src/test/java/TotalTest.java"]=files["src/test/java/TotalTest.java"].replace("Total.add(2,3)","Total.add(5,0)")
+    files[source_path]=original
+    def loader(conf,root,budget):
+        root.mkdir()
+        for name,body in files.items():
+            path=root/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text(body)
+        return analyze_compiled(root,"a"*40,ident)
+    class Provider:
+        model="deterministic-adapter-fixture"
+        def generate(self,role,prompt,budget):
+            budget.charge(10)
+            if role=="requirements":
+                return {"title":"Double the second operand","family":"Business rules","difficulty":"easy",
+                        "requirements":["Add the second operand twice.","Preserve result when second operand is zero."]}
+            if role=="independent test":
+                assert reference not in prompt
+                return {"code":tests}
+            if role=="adversarial mutation":
+                assert tests not in prompt
+                variants=[reference.replace("a+b+","a+b-"),reference.replace("?0:b","?0:0"),reference.replace("?0:b","?0:1")]
+                return {"variants":[{"files":{source_path:v}} for v in variants]}
+            assert role in {"reference implementation","independent solver"}
+            assert tests not in prompt
+            return {"files":{source_path:reference}}
+    conf=UniversalRunConfig.model_validate({**config(maxSeconds=720).model_dump(),"adapter":ident,"difficulty":"easy","authorized":True})
+    result=Pipeline(Provider(),runner_for(ident)).execute(conf,"fixture",lambda *a:None,source_loader=loader)
+    task=result["tasks"][0]
+    assert result["provenance"]["adapter"]==ident
+    assert task["status"]=="accepted", task
+    assert task["repeatsPassed"]==3 and task["mutantsKilled"]==3
+    assert result["benchmarks"][0]["outcome"]=="pass"
+    broken=tmp_path/"broken"
+    loader(conf,broken,None)
+    feature=broken/"codeforge_checks"
+    feature.mkdir()
+    (feature/FEATURES[ident][0]).write_text("! invalid feature source !")
+    error=runner_for(ident).run(broken,"codeforge_checks",Budget(1000,60))
+    assert not error.passed and not error.behavioral_failure and error.errors>0

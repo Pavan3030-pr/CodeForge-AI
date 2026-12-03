@@ -277,3 +277,53 @@ def test_universal_difficulty_is_enforced(difficulty,accepted,monkeypatch):
     assert result["provenance"]["configuration"]["difficulty"]==difficulty
     assert result["provenance"]["adapter"]=="python-unittest-v1"
     assert result["tasks"][0]["status"]=="rejected"
+
+
+@pytest.mark.parametrize("role",["requirements","reference implementation","independent solver"])
+def test_universal_cancellation_propagates(role,monkeypatch):
+    from codeforge.budget import RunCancelled
+    class Provider(FixtureProvider):
+        def generate(self,current,prompt,budget):
+            if current==role:
+                raise RunCancelled("fixture cancellation")
+            return super().generate(current,prompt,budget)
+    engine=p.Pipeline(Provider(),PassingRegression())
+    if role=="independent solver":
+        monkeypatch.setattr(engine,"generate_and_validate",lambda *a:{"status":"accepted","_test_source":TESTS})
+    with pytest.raises(RunCancelled):
+        engine.execute(config(),"cancelled",lambda *a:None,source_loader=load_source)
+
+@pytest.mark.parametrize("adapter",["typescript-node-v1","cpp-ctest-v1","java-junit-v1"])
+def test_compiled_source_inventory_boundaries(tmp_path,adapter):
+    from codeforge.repository import analyze_compiled, COMPILED_ROOTS
+    directory,suffixes=COMPILED_ROOTS[adapter]
+    root=tmp_path/directory
+    root.mkdir(parents=True)
+    with pytest.raises(ValueError,match="No supported"):
+        analyze_compiled(tmp_path,"a"*40,adapter)
+    (root/"a").mkdir()
+    suffix=suffixes[0]
+    (root/("a"+suffix)).write_text("x"*20000)
+    (root/("b"+suffix)).write_text("y"*20000)
+    (root/("c"+suffix)).write_text("z"*24001)
+    (root/("d"+suffix)).write_bytes(b"\xff")
+    (root/("e"+suffix)).symlink_to(root/("a"+suffix))
+    (root/"x.txt").write_text("ignored")
+    (root/"skip.test.ts").write_text("ignored")
+    source=analyze_compiled(tmp_path,"a"*40,adapter)
+    assert source.editable==(directory+"/a"+suffix,)
+    assert source.adapter==adapter
+    assert p.checked_changes(source,Changes(files={source.editable[0]:"updated"}))=={source.editable[0]:"updated\n"}
+
+def test_ingest_dispatches_compiled_analysis(tmp_path,monkeypatch):
+    from codeforge.contracts import UniversalRunConfig
+    def run(args,**kwargs):
+        if "rev-parse" in args:
+            return SimpleNamespace(stdout=b"a"*40)
+        if "archive" in args:
+            archive=Path(next(a.split("=",1)[1] for a in args if a.startswith("--output=")))
+            make_tar(archive,[("src/main.ts",b"export const value=1;")])
+        return SimpleNamespace(stdout=b"")
+    monkeypatch.setattr(repo.subprocess,"run",run)
+    conf=UniversalRunConfig.model_validate({**config().model_dump(),"adapter":"typescript-node-v1","difficulty":"mixed","authorized":True})
+    assert repo.ingest(conf,tmp_path/"out",Budget(10000,60)).adapter=="typescript-node-v1"

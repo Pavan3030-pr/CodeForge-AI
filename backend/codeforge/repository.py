@@ -21,6 +21,7 @@ class Source:
     test_dir: str
     editable: tuple[str, ...]
     context: str
+    adapter: str = "python-unittest-v1"
 
 def safe_path(name: str) -> PurePosixPath:
     p = PurePosixPath(name)
@@ -82,6 +83,35 @@ def analyze(root: Path, commit: str) -> Source:
         raise ValueError("No supported Python modules found")
     return Source(root, commit, test_dir, tuple(editable), "".join(sections))
 
+COMPILED_ROOTS = {
+    "typescript-node-v1": ("src", (".ts",)),
+    "cpp-ctest-v1": ("src", (".cpp", ".cc", ".cxx", ".h", ".hpp")),
+    "java-junit-v1": ("src/main/java", (".java",)),
+}
+
+def analyze_compiled(root: Path, commit: str, adapter: str) -> Source:
+    directory, suffixes = COMPILED_ROOTS[adapter]
+    editable, sections = [], []
+    length = 0
+    for path in sorted((root / directory).rglob("*")):
+        if (not path.is_file() or path.is_symlink() or path.suffix not in suffixes
+                or path.name.endswith((".test.ts", ".spec.ts", ".d.ts"))
+                or path.stat().st_size > 24000):
+            continue
+        try:
+            source = path.read_text(encoding="utf-8")
+        except UnicodeError:
+            continue
+        rel = path.relative_to(root).as_posix()
+        entry = "\nFILE " + rel + "\n" + source + "\n"
+        if length + len(entry) <= 36000:
+            sections.append(entry)
+            length += len(entry)
+            editable.append(rel)
+    if not editable:
+        raise ValueError("No supported editable source modules found for " + adapter)
+    return Source(root, commit, "tests", tuple(editable), "".join(sections), adapter)
+
 def ingest(config: RunConfig, root: Path, budget: Budget) -> Source:
     with tempfile.TemporaryDirectory(prefix="codeforge-git-") as tmp:
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp,
@@ -104,4 +134,5 @@ def ingest(config: RunConfig, root: Path, budget: Budget) -> Source:
         if archive.stat().st_size > MAX_BYTES + 1024 * 1024:
             raise ValueError("Repository archive too large")
         extract_archive(archive, root)
-    return analyze(root, commit)
+    adapter = getattr(config, "adapter", "python-unittest-v1")
+    return analyze(root, commit) if adapter == "python-unittest-v1" else analyze_compiled(root, commit, adapter)

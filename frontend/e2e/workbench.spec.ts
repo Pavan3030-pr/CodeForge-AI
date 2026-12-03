@@ -357,3 +357,20 @@ test("operating modes isolate planning from competition execution",async({page},
  await page.getByLabel("Target task count").fill("8");await page.getByLabel("Difficulty").selectOption("hard");const downloaded=page.waitForEvent("download");await page.getByRole("button",{name:"Export universal plan"}).click();const file=await downloaded;expect(file.suggestedFilename()).toBe("codeforge-universal-plan.json");const stream=await file.createReadStream();const chunks:Buffer[]=[];for await(const chunk of stream!)chunks.push(Buffer.from(chunk));expect(JSON.parse(Buffer.concat(chunks).toString())).toMatchObject({schemaVersion:1,mode:"universal",execution:"planning-only",difficulty:"hard",config:{repository:"https://github.com/acme/shop",ref:"main",count:8}});await auditNewView(page);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:testInfo.outputPath("universal-planning.png"),fullPage:true});
  await page.getByRole("button",{name:"Competition Mode",exact:true}).click();await expect(page.getByLabel("Repository revision")).toHaveValue(competition.ref);await expect(page.getByLabel("Target task count")).toHaveValue("5");await expect(page.getByLabel("Authorize this run and its provider budget")).not.toBeChecked();await expect(page.getByRole("button",{name:"Start run"})).toBeDisabled();expect(writes).toEqual([]);await page.reload();await expect(page.getByRole("button",{name:"Competition Mode",exact:true})).toHaveAttribute("aria-pressed","true");
 });
+
+test("universal execution selects adapter and free model without competition writes",async({page})=>{
+ await page.route("**/api/v1/health",r=>r.fulfill({json:{status:"ok",mode:"development",providerConfigured:true,adapter:"python-unittest-v1"}}));
+ const requests:unknown[]=[];await page.route("**/api/v1/universal/runs",r=>{requests.push(r.request().postDataJSON());return r.fulfill({json:{runId:"universal-run"}})});
+ await page.route("**/api/v1/runs/universal-run/evidence",r=>r.fulfill({json:{...fixture,runId:"universal-run",provenance:{adapter:"java-junit-v1",requested:8}}}));
+ await page.goto("/#/repositories");await page.getByLabel("GitHub repository URL").fill("https://github.com/acme/shop");await page.getByRole("button",{name:"Save repository draft"}).click();await page.goto("/#/factory");
+ await page.getByRole("button",{name:"Universal Mode",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Start universal run"})).toBeDisabled();
+ await page.getByLabel("Adapter",{exact:true}).selectOption("java-junit-v1");await page.getByLabel("Named free model (optional)").fill("vendor/model:free");
+ await page.getByLabel("Target task count").fill("8");await page.getByLabel("Authorize universal execution budget").check();await page.getByRole("button",{name:"Start universal run"}).click();
+ await expect(page.getByRole("region",{name:"Execution monitor"})).toBeVisible();
+ expect(requests).toHaveLength(1);expect(requests[0]).toMatchObject({adapter:"java-junit-v1",model:"vendor/model:free",count:8,authorized:true});
+ await page.getByRole("button",{name:"Fetch evidence"}).click();await expect(page.getByText("Evidence received. Open Validation lab to inspect.")).toBeVisible();
+ await page.getByRole("button",{name:"Competition Mode",exact:true}).click();await expect(page.getByRole("region",{name:"Execution monitor"})).toHaveCount(0);
+ await page.getByRole("button",{name:"Universal Mode",exact:true}).click();await expect(page.getByRole("region",{name:"Execution monitor"})).toBeVisible();
+ await auditNewView(page);await page.goto("/#/exports");await expect(page.getByText("Universal evidence readiness")).toBeVisible();await expect(page.getByText(/of 8 target tasks/)).toBeVisible();
+});

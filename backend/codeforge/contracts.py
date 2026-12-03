@@ -2,6 +2,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 import re
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from .free_policy import free_model
 
 FAMILIES = ("Business rules", "State transitions", "Data integrity", "Authorization", "Data processing", "Cross-module interactions")
 STAGES = ("repository", "requirements", "reference", "tests", "validation", "export")
@@ -41,10 +42,18 @@ class RunConfig(BaseModel):
         return value
 
 class UniversalRunConfig(RunConfig):
-    """Explicitly authorized Python profile; other adapters are not generation-ready."""
-    adapter: Literal["python-unittest-v1"]
+    """Explicitly authorized bounded language profile."""
+    adapter: Literal["python-unittest-v1", "typescript-node-v1", "cpp-ctest-v1", "java-junit-v1"]
     difficulty: Literal["easy", "medium", "hard", "mixed"]
     authorized: Literal[True]
+    model: str | None = Field(default=None, max_length=200)
+
+    @field_validator("model")
+    @classmethod
+    def named_free_model(cls, value):
+        if value is not None and not free_model(value):
+            raise ValueError("Select an explicit named :free model")
+        return value
 
 class Spec(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)

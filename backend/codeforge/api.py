@@ -16,14 +16,20 @@ from .operations import readiness, provider_ready, run_storage_ready
 from .telemetry import Metrics, RequestTelemetry
 from .pipeline import Pipeline
 from .provider import ChatProvider
-from .sandbox import DockerSandbox
-from .adapters import adapter_catalog
+from .adapters import adapter_catalog, runner_for
 from .store import Store, TERMINAL
 from .budget import RunCancelled
 from .competition import artifacts
 from .competition.service import CompetitionService, validate_config
 from .competition.baseline import REPOSITORY, COMMIT, HARBOR_VERSION
 from .competition.factory import FAMILIES
+
+def development_engine(config):
+    provider = ChatProvider.from_env()
+    model = getattr(config, "model", None)
+    if model is not None:
+        provider = ChatProvider(provider.endpoint, provider.key, model)
+    return Pipeline(provider, runner_for(getattr(config, "adapter", "python-unittest-v1")))
 
 def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mode=None,artifact_root=None):
     operator_token=os.getenv("CODEFORGE_OPERATOR_TOKEN","")
@@ -154,6 +160,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
                     reason="Five packages verified; independent submission review remains" if complete else "Incomplete competition run; retained evidence")
                 metrics.run(state["status"],run_id)
             else:
+                if isinstance(engine, Pipeline):
+                    engine.checkpoint=checkpoint
                 result=engine.execute(config,run_id,stage)
                 checkpoint()
                 state=store.update(run_id,status="completed",evidence=result)
@@ -177,7 +185,7 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
             raise HTTPException(503,"Insufficient execution storage; operator intervention required")
         try:
             engine=(competition_factory() if competition_factory else CompetitionService()) if selected=="competition" else (
-                pipeline_factory() if pipeline_factory else Pipeline(ChatProvider.from_env(),DockerSandbox()))
+                pipeline_factory() if pipeline_factory else development_engine(config))
         except (RuntimeError,ValueError):
             raise HTTPException(503,"Backend provider configuration unavailable") from None
         if resume_from is not None:
@@ -189,7 +197,7 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
             raise HTTPException(429,"Run queue is full")
         ident=uuid.uuid4().hex
         try:
-            store.create(ident,config.model_dump(),selected,retry_of)
+            store.create(ident,config.model_dump(exclude_none=True),selected,retry_of)
             metrics.run("queued",ident)
             pool.submit(worker,ident,config,engine)
         except Exception:
@@ -206,8 +214,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
 
     @app.post("/api/v1/universal/runs",status_code=202)
     def create_universal(config:UniversalRunConfig):
-        if selected!="development":
-            raise HTTPException(409,"Universal generation requires a separate development backend")
+        if selected!="development" or public_origin:
+            raise HTTPException(409,"Universal generation requires a private local development backend")
         return enqueue(config)
 
     @app.get("/api/v1/runs")

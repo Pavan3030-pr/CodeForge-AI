@@ -14,5 +14,5 @@ export function parseRunState(v:unknown,expected:string):RunState{
 }
 export const terminal=(status:RunState["status"])=>["completed","failed","cancelled"].includes(status);
 const key="codeforge.last-run.v1";
-export function loadRun():string{try{return sessionStorage.getItem(key)??"";}catch{return "";}}
-export function saveRun(id:string){try{if(id)sessionStorage.setItem(key,id);else sessionStorage.removeItem(key);}catch{/* Run receipt remains in memory. */}}
+export function loadRun(universal=false):string{try{return sessionStorage.getItem(universal?key+".universal":key)??"";}catch{return "";}}
+export function saveRun(id:string,universal=false){try{const k=universal?key+".universal":key;if(id)sessionStorage.setItem(k,id);else sessionStorage.removeItem(k);}catch{/* Run receipt remains in memory. */}}

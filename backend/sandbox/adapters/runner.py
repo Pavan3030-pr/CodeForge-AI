@@ -1,7 +1,4 @@
-"""Container-only baseline test runners. No network or dependency installation at runtime.
-Failures of compiled tests are conservatively treated as execution errors, not
-assertion-only evidence. M5 must establish stronger independent validation.
-"""
+"""Offline regression and feature runners. Regression failures remain errors."""
 import json
 import os
 from pathlib import Path
@@ -80,19 +77,98 @@ def java(work):
                   "--disable-banner", "--fail-if-no-tests"])
     return junit_results(sorted(reports.glob("TEST-*.xml")), result.returncode)
 
+def feature_typescript(work):
+    out = work / "src"
+    checked(["tsc", "--strict", "--skipLibCheck", "--target", "ES2020", "--module", "commonjs",
+             "--rootDir", str(ROOT / "src"), "--outDir", str(out),
+             *source_files(ROOT / "src", ".ts")])
+    tests = work / "tests"
+    tests.mkdir()
+    shutil.copyfile(ROOT / "codeforge_checks/feature.cjs", tests / "feature.cjs")
+    script = """const assert=require('node:assert/strict');
+const tests=require('./tests/feature.cjs');
+if(!Array.isArray(tests)||tests.length!==3||tests.some(t=>typeof t!=='function'))process.exit(2);
+let failures=0,errors=0;
+for(const test of tests){try{const value=test();if(value!==undefined)errors++;}
+catch(e){if(e instanceof assert.AssertionError)failures++;else errors++;}}
+process.stdout.write('\\nCF_FEATURE '+JSON.stringify([3,failures,errors,0])+'\\n');"""
+    result = run(["node", "-e", script], work, capture=True)
+    lines = [line[11:] for line in result.stdout.decode("utf-8").splitlines()
+             if line.startswith("CF_FEATURE ")]
+    if result.returncode or len(lines) != 1:
+        raise RuntimeError("Invalid feature execution")
+    counts = json.loads(lines[0])
+    if (not isinstance(counts, list) or len(counts) != 4 or counts[0] != 3
+            or any(type(n) is not int or n < 0 for n in counts) or sum(counts[1:]) > 3):
+        raise RuntimeError("Invalid feature counts")
+    return tuple(counts)
+
+def feature_cpp(work):
+    driver = work / "driver.cpp"
+    driver.write_text("""#include <cstdlib>
+bool codeforge_case(int);
+int main(int argc,char** argv){
+ if(argc!=2)return 2;
+ try{return codeforge_case(std::atoi(argv[1]))?0:1;}catch(...){return 2;}
+}""")
+    binary = work / "feature"
+    sources = sorted(str(p) for p in (ROOT / "src").rglob("*")
+                     if p.is_file() and p.suffix in {".cpp", ".cc", ".cxx"})
+    if not sources or len(sources) > 500:
+        raise RuntimeError("Unsupported C++ source inventory")
+    checked(["g++", "-std=c++17", "-I" + str(ROOT / "src"), *sources,
+             str(ROOT / "codeforge_checks/feature.cpp"), str(driver), "-o", str(binary)])
+    codes = [run([str(binary), str(i)], work).returncode for i in range(3)]
+    return 3, codes.count(1), sum(code not in (0, 1) for code in codes), 0
+
+def feature_java(work):
+    classes = work / "classes"
+    classes.mkdir()
+    checked(["javac", "-J-Xmx192m", "-cp", JUNIT, "-d", str(classes),
+             *source_files(ROOT / "src/main/java", ".java"),
+             str(ROOT / "codeforge_checks/CodeForgeFeatureTest.java")])
+    reports = work / "reports"
+    result = run(["java", "-Xmx192m", "-XX:ActiveProcessorCount=1", "-jar", JUNIT,
+                  "--class-path", str(classes), "--select-class", "CodeForgeFeatureTest",
+                  "--reports-dir", str(reports), "--disable-banner", "--fail-if-no-tests"])
+    cases = [case for path in sorted(reports.glob("TEST-*.xml"))
+             for case in ET.parse(path).iter("testcase")]
+    if len(cases) != 3:
+        raise RuntimeError("Exactly three feature cases required")
+    failures = errors = skipped = 0
+    for case in cases:
+        failure = case.find("failure")
+        if case.find("skipped") is not None:
+            skipped += 1
+        elif case.find("error") is not None:
+            errors += 1
+        elif failure is not None:
+            if failure.get("type") in {"org.opentest4j.AssertionFailedError", "java.lang.AssertionError",
+                                       "org.opentest4j.MultipleFailuresError"}:
+                failures += 1
+            else:
+                errors += 1
+    if result.returncode and not failures and not errors:
+        errors = 1
+    return len(cases), failures, errors, skipped
+
 def main():
-    total = errors = skipped = 0
+    total = failures = errors = skipped = 0
     try:
-        if sys.argv[1:] != ["tests"]:
-            raise RuntimeError("Only baseline profile supported")
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
-            total, errors, skipped = {"typescript": typescript, "cpp": cpp, "java": java}[
-                os.environ["CODEFORGE_ADAPTER"]](Path(tmp))
+            adapter = os.environ["CODEFORGE_ADAPTER"]
+            if sys.argv[1:] == ["tests"]:
+                total, errors, skipped = {"typescript": typescript, "cpp": cpp, "java": java}[adapter](Path(tmp))
+            elif sys.argv[1:] == ["codeforge_checks"]:
+                total, failures, errors, skipped = {"typescript": feature_typescript,
+                    "cpp": feature_cpp, "java": feature_java}[adapter](Path(tmp))
+            else:
+                raise RuntimeError("Invalid execution directory")
     except (OSError, ValueError, KeyError, RuntimeError, ET.ParseError, subprocess.SubprocessError):
         errors = 1
-    print("CODEFORGE_RESULT " + json.dumps({"tests": total, "failures": 0, "errors": errors,
+    print("CODEFORGE_RESULT " + json.dumps({"tests": total, "failures": failures, "errors": errors,
           "skipped": skipped, "expectedFailures": 0, "unexpectedSuccesses": 0}), flush=True)
-    return 0 if total > 0 and errors == 0 and skipped == 0 else 2
+    return (1 if failures else 0) if total > 0 and errors == 0 and skipped == 0 else 2
 
 if __name__ == "__main__":
     sys.exit(main())
