@@ -30,8 +30,9 @@ async function request(path:string,init?:RequestInit):Promise<unknown>{
 const runPath=(id:string)=>"/runs/"+encodeURIComponent(id);
 const post={method:"POST",body:"{}"};
 function receipt(data:unknown):RunReceipt{if(!record(data)||typeof data.runId!=="string"||!data.runId.trim())throw new Error("Invalid run receipt.");return {runId:data.runId};}
-export async function startRun(config:RunConfig):Promise<RunReceipt>{return receipt(await request("/runs",{method:"POST",body:JSON.stringify(config)}));}
-export async function startUniversal(config:RunConfig&{adapter:string;difficulty:string;authorized:true;model?:string}):Promise<RunReceipt>{return receipt(await request("/universal/runs",{method:"POST",body:JSON.stringify(config)}));}
+async function createRun(path:string,config:RunConfig):Promise<RunReceipt>{return receipt(await request(path,{method:"POST",body:JSON.stringify(config)}));}
+export const startRun=(config:RunConfig)=>createRun("/runs",config);
+export const startUniversal=(config:RunConfig&{adapter:string;difficulty:string;authorized:true;model?:string})=>createRun("/universal/runs",config);
 export async function getEvidence(runId:string):Promise<Evidence>{const e=parseEvidence(await request(runPath(runId)+"/evidence"));if(e.runId!==runId)throw new Error("Evidence belongs to another run.");return e;}
 export async function checkHealth():Promise<Health>{const data=await request("/health");if(!record(data)||data.status!=="ok"||!(data.mode==="competition"||data.mode==="development")||typeof data.providerConfigured!=="boolean"||typeof data.adapter!=="string")throw new Error("Backend health not confirmed.");return data as Health;}
 export async function checkCompetition():Promise<void>{if(!matchesCompetition(await request("/competition/config")))throw new Error("Backend competition configuration does not match the pinned Click contract.");}
