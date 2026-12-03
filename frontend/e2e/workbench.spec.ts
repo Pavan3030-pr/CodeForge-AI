@@ -91,10 +91,10 @@ test("status failure retains receipt for manual recovery",async({page})=>{await 
 
 test("approved light product identity and actual evidence overview",async({page},testInfo)=>{
  await page.goto("/");
- await expect(page.getByRole("img",{name:"Bonsai on limestone architectural plinths against a luminous circular halo"})).toBeVisible();
- await expect(page.locator(".hero")).toHaveCSS("background-color","rgb(238, 233, 223)");
- await expect(page.locator(".hero-actions .primary")).toHaveCSS("background-color","rgb(7, 88, 60)");
- await page.screenshot({path:testInfo.outputPath("emerald-landing.png"),fullPage:true});
+ await expect(page.getByLabel("Illustrative evaluation workflow")).toBeVisible();
+ await expect(page.locator(".hero")).toHaveCSS("background-color","rgb(245, 243, 239)");
+ await expect(page.locator(".hero-actions .primary")).toHaveCSS("background-color","rgb(118, 40, 64)");
+ await page.screenshot({path:testInfo.outputPath("reference-landing.png"),fullPage:true});
  await load(page);
  await page.evaluate(()=>{location.hash="#/workspace"});
  await expect(page.getByRole("heading",{name:"Validation overview"})).toBeVisible();
@@ -102,10 +102,10 @@ test("approved light product identity and actual evidence overview",async({page}
  await expect(page.getByRole("progressbar",{name:"Mutants detected"})).toHaveAttribute("value","11");
  await expect(page.getByRole("progressbar",{name:"Repeat executions"})).toHaveAttribute("value","6");
  await auditNewView(page);
- await page.screenshot({path:testInfo.outputPath("emerald-workspace.png"),fullPage:true});
+ await page.screenshot({path:testInfo.outputPath("reference-workspace.png"),fullPage:true});
 });
 
- test("approved artwork loads and factory workflow is visible",async({page})=>{await page.goto("/");const art=page.getByRole("img",{name:"Bonsai on limestone architectural plinths against a luminous circular halo"});await expect(art).toHaveAttribute("src","/editorial-bonsai.webp");await expect(art).toHaveCSS("mask-image","none");await expect(art.locator(".." )).toHaveCSS("mask-image","none");await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>[el.naturalWidth,el.naturalHeight])).toEqual([1032,1160]);await expect.poll(()=>art.evaluate((el:HTMLImageElement)=>{const box=el.getBoundingClientRect();return el.naturalWidth>=Math.ceil(box.width*Math.min(window.devicePixelRatio,2))&&el.naturalHeight>=Math.floor(box.height*Math.min(window.devicePixelRatio,2))-1;})).toBe(true);await page.goto("/#/factory");await expect(page.getByLabel("Generation workflow")).toBeVisible();await expect(page.getByLabel("Generation workflow").getByText("Configure",{exact:true})).toBeVisible();});
+test("illustrative workflow is accessible and factory workflow is visible",async({page})=>{await page.goto("/");const preview=page.getByLabel("Illustrative evaluation workflow");await expect(preview).toBeVisible();await expect(preview.getByRole("listitem")).toHaveCount(5);await expect(preview.getByText("Methodology preview · no live execution results")).toBeVisible();await auditNewView(page);await page.goto("/#/factory");await expect(page.getByLabel("Generation workflow")).toBeVisible();await expect(page.getByLabel("Generation workflow").getByText("Configure",{exact:true})).toBeVisible();await expect(page.locator(".top-new")).toHaveCSS("background-color","rgb(118, 40, 64)");});
 
 test("approved submission artwork and honest package readiness",async({page})=>{
  await load(page);await page.evaluate(()=>{location.hash="#/exports"});
@@ -209,9 +209,9 @@ test("build-time landing renders before JavaScript and deep links suppress stale
   const staticPage=await context.newPage();
   await staticPage.goto("/");
   await expect(staticPage.getByRole("heading",{name:/Build better\s*coding tasks\.\s*Proven by execution\./i})).toBeVisible();
-  const artwork=staticPage.getByRole("img",{name:"Bonsai on limestone architectural plinths against a luminous circular halo"});
+  const artwork=staticPage.getByLabel("Illustrative evaluation workflow");
   await expect(artwork).toBeVisible();
-  await expect(artwork).toHaveJSProperty("naturalWidth",1032);
+  await expect(artwork.getByRole("listitem")).toHaveCount(5);
   await staticPage.goto("/#/workspace");
   await expect(staticPage.locator("#landing-main")).toBeHidden();
   await staticPage.goto("/#workspace");

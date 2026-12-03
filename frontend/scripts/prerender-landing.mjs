@@ -10,12 +10,9 @@ try{
  const output=renderLanding();
  const rootStart=output.indexOf('<div class="landing ');
  if(rootStart<0)throw new Error("Landing SSR markup missing.");
- // React can emit a leading resource hint. The existing HTML head already
- // preloads this same artwork; do not duplicate it inside the hydration root.
- const prefix=output.slice(0,rootStart);
- if(prefix&&(!/^(?:<link\b[^>]*>)+$/.test(prefix)||!prefix.includes("/editorial-bonsai.webp")))throw new Error("Unexpected SSR resource markup.");
+ if(output.slice(0,rootStart))throw new Error("Unexpected SSR resource markup.");
  const landing=output.slice(rootStart);
- if(!landing.includes('id="landing-main"')||!landing.includes("/editorial-bonsai.webp"))throw new Error("Incomplete landing render.");
+ if(!landing.includes('id="landing-main"')||!landing.includes("Illustrative evaluation workflow"))throw new Error("Incomplete landing render.");
  const fonts=(await readdir("dist/assets")).filter(name=>/^manrope-latin-wght-normal-[\w-]+\.woff2$/.test(name));
  if(fonts.length!==1)throw new Error("Expected one compiled Latin Manrope font.");
  const html=await readFile("dist/index.html","utf8");

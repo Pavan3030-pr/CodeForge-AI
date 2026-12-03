@@ -50,3 +50,29 @@
 .project-shell .editorial-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
 .project-shell .editorial-metrics article strong{font-size:24px}}
 @media(max-width:360px){.project-shell .top-brand .brand,.project-shell .top-brand.brand{font-size:16px}.project-shell .top-brand .brand-mark{width:24px;height:24px}}
+
+/* Consistent shared surfaces and compact empty states, not additional features. */
+.project-shell .content .evidence-empty{padding:28px 14px}
+.project-shell .content .evidence-empty svg{width:24px;height:24px;margin-bottom:6px;color:var(--muted)}
+.project-shell .content .evidence-empty .button{margin-top:12px}
+.project-shell :is(.factory-stepper,.run-summary,.source-facts>div,.execution-summary>div,.benchmark-family-chart,.benchmark-overall,.submission-summary,.submission-visual,.evaluation-stat-grid article){background:var(--surface);border-color:var(--line)}
+.project-shell .factory-stepper .step-current{background:var(--cf-active)}
+.project-shell .factory-stepper .step-current .step-number{background:var(--action);border-color:var(--action);color:#fff}
+.project-shell .work-form .choice{background:var(--surface);border-color:var(--line)}
+.project-shell .workspace-context strong{color:var(--ink)}
+.project-shell .content .editorial-metrics article:first-child{background:var(--surface)}
+.reference-editorial .hero{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;padding:48px clamp(24px,5vw,80px);min-height:0;background:#f5f3ef}
+.reference-editorial .hero-copy{padding:0}
+.reference-editorial .hero h1{font-family:inherit;font-weight:750;font-size:clamp(38px,4.2vw,65px);letter-spacing:-.055em;line-height:1.08;color:#252429}
+.reference-editorial .hero h1 em{font-style:normal;color:#762840;font-weight:inherit}
+.reference-editorial .product-section h2,.reference-editorial .example-section h2,.reference-editorial .closing h2{font-family:inherit;font-weight:700;letter-spacing:-.04em}
+.reference-editorial .workflow-preview{min-width:0;margin:0;padding:0;border:1px solid #d8d5d0;border-radius:8px;background:#faf9f6}
+.workflow-preview figcaption{padding:18px 20px;border-bottom:1px solid #d8d5d0;font-weight:700;font-size:14px}
+.workflow-preview ol{list-style:none;margin:0;padding:0 20px}
+.workflow-preview li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:12px;align-items:start;padding:13px 0;border-bottom:1px solid #d8d5d0;font-size:13px}
+.workflow-preview li:last-child{border:0}
+.workflow-preview li>span{font:12px ui-monospace,monospace;color:#625e65;padding-top:3px}
+.workflow-preview li strong,.workflow-preview li small{display:block}
+.workflow-preview li small{font-size:12px;color:#625e65;line-height:1.5;margin-top:3px;overflow-wrap:anywhere}
+.workflow-preview .workflow-note{border-top:1px solid #d8d5d0;padding:12px 20px;color:#625e65;font-size:12px}
+@media(max-width:780px){.reference-editorial .hero{display:grid;grid-template-columns:1fr;padding:28px 20px;gap:24px}.reference-editorial .hero h1{font-size:clamp(36px,8.5vw,56px)}}
