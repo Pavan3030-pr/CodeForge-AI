@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 from datetime import datetime, timezone
 from .contracts import STAGES
+from .recovery import is_checkpoint
 
 TERMINAL={"completed","failed","cancelled"}
 def now():
@@ -88,5 +89,8 @@ class Store:
             if evidence is None:
                 db.execute("UPDATE runs SET state=? WHERE id=?",(json.dumps(state),run_id))
             else:
+                state.pop("recoverableCandidates",None)
+                if is_checkpoint(evidence):
+                    state["recoverableCandidates"]=len(evidence["payload"]["tasks"])
                 db.execute("UPDATE runs SET state=?,evidence=? WHERE id=?",(json.dumps(state),json.dumps(evidence),run_id))
             return state

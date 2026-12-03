@@ -15,6 +15,7 @@ from .boundary import BodyLimit, allowed_origins, AuthenticationFailures
 from .operations import readiness, provider_ready, run_storage_ready
 from .telemetry import Metrics, RequestTelemetry
 from .pipeline import Pipeline
+from .recovery import UniversalCheckpoint, decode_checkpoint, encode_checkpoint, is_checkpoint
 from .provider import ChatProvider
 from .adapters import adapter_catalog, runner_for
 from .store import Store, TERMINAL
@@ -162,6 +163,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
             else:
                 if isinstance(engine, Pipeline):
                     engine.checkpoint=checkpoint
+                    if isinstance(config, UniversalRunConfig):
+                        engine.save_progress=lambda record: store.update(run_id,evidence=record)
                 result=engine.execute(config,run_id,stage)
                 checkpoint()
                 state=store.update(run_id,status="completed",evidence=result)
@@ -176,6 +179,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
             capacity.release()
 
     def enqueue(config,retry_of=None,resume_from=None):
+        if isinstance(config,UniversalRunConfig) and (selected!="development" or public_origin):
+            raise HTTPException(409,"Universal generation requires a private local development backend")
         if selected=="competition":
             try:
                 validate_config(config)
@@ -188,7 +193,11 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
                 pipeline_factory() if pipeline_factory else development_engine(config))
         except (RuntimeError,ValueError):
             raise HTTPException(503,"Backend provider configuration unavailable") from None
-        if resume_from is not None:
+        if isinstance(resume_from,UniversalCheckpoint):
+            if not isinstance(engine,Pipeline) or getattr(engine.provider,"model","unspecified")!=resume_from.model:
+                raise HTTPException(409,"Checkpoint requires the original provider model and pipeline")
+            engine.resume_state=resume_from
+        elif resume_from is not None:
             if not isinstance(engine,CompetitionService):
                 raise HTTPException(409,"Checkpoint recovery is unavailable for this adapter")
             engine.resume_from=resume_from
@@ -198,6 +207,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
         ident=uuid.uuid4().hex
         try:
             store.create(ident,config.model_dump(exclude_none=True),selected,retry_of)
+            if isinstance(resume_from,UniversalCheckpoint):
+                store.update(ident,evidence=encode_checkpoint(resume_from))
             metrics.run("queued",ident)
             pool.submit(worker,ident,config,engine)
         except Exception:
@@ -214,8 +225,6 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
 
     @app.post("/api/v1/universal/runs",status_code=202)
     def create_universal(config:UniversalRunConfig):
-        if selected!="development" or public_origin:
-            raise HTTPException(409,"Universal generation requires a private local development backend")
         return enqueue(config)
 
     @app.get("/api/v1/runs")
@@ -243,9 +252,18 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
 
     @app.post("/api/v1/runs/{run_id}/resume",status_code=202)
     def resume(run_id:str):
-        state,_=lookup(run_id)
-        if selected!="competition" or state["status"] not in {"failed","cancelled"} or not state.get("config"):
-            raise HTTPException(409,"Only interrupted competition runs can be resumed")
+        state,saved=lookup(run_id)
+        if state["status"] not in {"failed","cancelled"} or not state.get("config"):
+            raise HTTPException(409,"Only interrupted runs can be resumed")
+        if selected=="development":
+            if public_origin or state.get("mode")!="development" or "adapter" not in state["config"]:
+                raise HTTPException(409,"Checkpoint recovery requires a private universal run")
+            try:
+                config=UniversalRunConfig.model_validate(state["config"])
+                recovered=decode_checkpoint(saved,config)
+            except (ValueError,KeyError,TypeError):
+                raise HTTPException(409,"No recoverable universal checkpoint") from None
+            return enqueue(config,retry_of=run_id,resume_from=recovered)
         out=run_output(run_id)
         try:
             audit=bounded_evidence(artifacts.report,out)
@@ -264,8 +282,8 @@ def create_app(store_path=None,pipeline_factory=None,competition_factory=None,mo
                 return bounded_evidence(artifacts.evidence,out,run_id)
             except (OSError,ValueError,KeyError,TypeError):
                 raise HTTPException(409,"Stored evidence failed verification") from None
-        if saved is None:
-            raise HTTPException(409,"Evidence unavailable; inspect run status")
+        if saved is None or is_checkpoint(saved):
+            raise HTTPException(409,"Final evidence unavailable; inspect run status or resume saved candidates")
         return saved
 
     def bounded_evidence(fn,*args):

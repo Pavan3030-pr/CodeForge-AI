@@ -13,6 +13,7 @@ from .repository import Source, ingest
 from .sandbox import DockerSandbox, Result
 from pydantic import ValidationError
 from .provider import Provider, ProviderFailure
+from .recovery import UniversalCheckpoint, encode_checkpoint
 
 FEATURES = {
     "python-unittest-v1": ("test_feature.py", "unittest", "a full Python unittest module"),
@@ -83,29 +84,47 @@ class Pipeline:
     provider: Provider
     sandbox: DockerSandbox
     checkpoint: object = None
+    save_progress: object = None
+    resume_state: UniversalCheckpoint | None = None
 
     def execute(self, config: RunConfig, run_id: str, stage, source_loader=ingest):
         budget = Budget(config.maxTokens, config.maxSeconds, self.checkpoint)
         difficulty = getattr(config, "difficulty", "mixed")
+        prior = self.resume_state
+        model = getattr(self.provider, "model", "unspecified")
+        source_config = config.model_copy(update={"ref": prior.commit}) if prior else config
         with tempfile.TemporaryDirectory(prefix="codeforge-run-") as tmp:
             base = Path(tmp)
             stage("repository", "running", "Resolving source and detecting existing tests")
-            source = source_loader(config, base / "source", budget)
+            source = source_loader(source_config, base / "source", budget)
             original = self.sandbox.run(source.root, source.test_dir, budget)
             framework = FEATURES[source.adapter][1]
             if not original.passed:
                 stage("repository", "failed", "Original regression suite did not pass: " + original.detail)
                 raise RuntimeError("Original regression suite must pass and contain tests")
+            if prior and (source.commit != prior.commit or source.adapter != prior.configuration.adapter
+                          or original.tests != prior.originalTests or model != prior.model):
+                raise RuntimeError("Checkpoint source, adapter, regression count or model changed")
             stage("repository", "passed", f"Pinned {source.commit}; {original.tests} original tests passed")
             for name in ("requirements", "reference", "tests", "validation"):
                 stage(name, "running", "Processing task candidates")
-            tasks = []
-            fingerprints = set()
-            titles = []
-            benchmarks = []
+            tasks = list(prior.tasks) if prior else []
+            fingerprints = set(prior.fingerprints) if prior else set()
+            titles = list(prior.titles) if prior else []
+            benchmarks = list(prior.benchmarks) if prior else []
+            resumed = len(tasks)
+            prior_tokens = prior.reportedTokens if prior else 0
+            sessions = prior.sessions + 1 if prior else 1
+            def persist():
+                if self.save_progress is not None:
+                    record = UniversalCheckpoint(configuration=config, commit=source.commit, model=model,
+                        originalTests=original.tests, tasks=tasks, benchmarks=benchmarks,
+                        fingerprints=sorted(fingerprints), titles=titles,
+                        reportedTokens=prior_tokens + budget.used_tokens, sessions=sessions)
+                    self.save_progress(encode_checkpoint(record))
             termination = "requested_candidates_processed"
-            # Count denotes attempted candidates, not a promised acceptance count.
-            for i in range(config.count):
+            # Only committed, fully processed candidates are skipped on resume.
+            for i in range(resumed, config.count):
                 try:
                     budget.seconds()
                 except BudgetExceeded:
@@ -138,6 +157,7 @@ class Pipeline:
                     raise
                 except Exception:
                     tasks.append(self.rejected(i, family, "Candidate specification was invalid or duplicated"))
+                    persist()
                     continue
                 task = self.rejected(i, family, "Validation incomplete", spec)
                 try:
@@ -161,6 +181,7 @@ class Pipeline:
                     except BudgetExceeded:
                         termination = "budget_exhausted"
                         break
+                persist()
             accepted = sum(t["status"] == "accepted" for t in tasks)
             for name in ("requirements", "reference", "tests"):
                 stage(name, "passed", f"Candidate processing stopped ({termination}): {accepted}/{len(tasks)} eligible")
@@ -169,13 +190,16 @@ class Pipeline:
             stage("export", "running", "Assembling evidence")
             result = {"schemaVersion": 1, "runId": run_id, "repository": config.repository,
                       "commit": source.commit, "tasks": tasks, "benchmarks": benchmarks,
-                      "provenance": {"adapter": source.adapter, "modelTokensReported": budget.used_tokens,
+                      "provenance": {"adapter": source.adapter, "modelTokensReported": prior_tokens + budget.used_tokens,
+                                     "currentSessionModelTokensReported": budget.used_tokens,
+                                     "priorCheckpointModelTokensReported": prior_tokens,
+                                     "executionSessions": sessions, "resumedCandidates": resumed,
                                      "originalRegressionTests": original.tests, "accepted": accepted,
                                      "attempted": len(tasks), "requested": config.count, "termination": termination,
-                                     "configuration": config.model_dump(), "model": getattr(self.provider, "model", "unspecified"),
+                                     "configuration": config.model_dump(), "model": model,
                                      "mutationPolicy": "3–5 distinct scoped variants; assertion-only failures with regression preserved; 90% threshold; at most one complete replacement batch for regression incompatibility, never for surviving feature mutants",
                                      "limitations": ["Solver uses isolated context; one observed trial per accepted task is not a controlled leaderboard", "Normalized requirements duplicate detection is not semantic proof",
-                                                     "Untrusted code can falsify process reports; Docker is not a hardened hostile multi-tenant boundary", "Mutation generation requests in-domain non-equivalence but does not prove semantic non-equivalence"]}}
+                                                     "Untrusted code can falsify process reports; Docker is not a hardened hostile multi-tenant boundary", "Mutation generation requests in-domain non-equivalence but does not prove semantic non-equivalence", "Recovery uses a fresh authorized session budget; provider usage from an interrupted uncommitted candidate may be unrecorded"]}}
             stage("export", "passed", "Evidence assembled with observed solver outcomes")
             return result
 

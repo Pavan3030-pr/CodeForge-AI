@@ -121,3 +121,73 @@ def test_public_development_disallows_universal_execution(tmp_path,monkeypatch):
     monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN","a"*32)
     with TestClient(create_app(tmp_path/"db",lambda:Stub()),base_url="http://localhost:8000") as c:
         assert c.post("/api/v1/universal/runs",json=universal_config(),headers={"Origin":"https://example.com","Authorization":"Bearer "+"a"*32}).status_code==409
+
+
+def test_private_universal_resume_and_final_evidence(tmp_path,monkeypatch):
+    from codeforge.pipeline import Pipeline
+    from codeforge.recovery import encode_checkpoint
+    from test_universal_recovery import checkpoint, conf
+    from test_pipeline import FixtureProvider
+    from codeforge.sandbox import DockerSandbox
+    from test_competition_api import poll
+    path=tmp_path/"db"
+    cfg=conf()
+    original="a"*32
+    store=Store(path)
+    store.create(original,cfg.model_dump(exclude_none=True))
+    store.update(original,status="running",evidence=encode_checkpoint(checkpoint(cfg)))
+    def execute(engine,configuration,ident,stage):
+        assert engine.resume_state.tasks==checkpoint(cfg).tasks
+        assert callable(engine.save_progress)
+        engine.save_progress(encode_checkpoint(checkpoint(cfg)))
+        return {"runId":ident,"tasks":engine.resume_state.tasks}
+    monkeypatch.setattr(Pipeline,"execute",execute)
+    with TestClient(create_app(path,lambda:Pipeline(FixtureProvider(),DockerSandbox())),base_url="http://localhost:8000") as c:
+        status=c.get("/api/v1/runs/"+original).json()
+        assert status["status"]=="failed" and status["recoverableCandidates"]==1
+        assert c.get("/api/v1/runs/"+original+"/evidence").status_code==409
+        r=c.post("/api/v1/runs/"+original+"/resume",json={})
+        assert r.status_code==202
+        child=r.json()["runId"]
+        state=poll(c,child,{"completed"})
+        assert state["retryOf"]==original and "recoverableCandidates" not in state
+        assert c.get("/api/v1/runs/"+child+"/evidence").json()["runId"]==child
+        assert c.post("/api/v1/runs/"+child+"/resume",json={}).status_code==409
+
+def test_resume_checkpoint_rejects_wrong_model_or_engine(tmp_path):
+    from codeforge.pipeline import Pipeline
+    from codeforge.recovery import encode_checkpoint
+    from test_universal_recovery import checkpoint, conf
+    from test_pipeline import FixtureProvider
+    from codeforge.sandbox import DockerSandbox
+    cfg=conf()
+    path=tmp_path/"db"
+    ident="a"*32
+    store=Store(path)
+    store.create(ident,cfg.model_dump(exclude_none=True))
+    store.update(ident,status="failed",evidence=encode_checkpoint(checkpoint(cfg)))
+    class Wrong(FixtureProvider): model="changed"
+    for factory in (lambda:Stub(),lambda:Pipeline(Wrong(),DockerSandbox())):
+        with TestClient(create_app(path,factory),base_url="http://localhost:8000") as c:
+            assert c.post("/api/v1/runs/"+ident+"/resume",json={}).status_code==409
+
+def test_public_or_legacy_checkpoint_resume_is_blocked(tmp_path,monkeypatch):
+    from codeforge.recovery import encode_checkpoint
+    from test_universal_recovery import checkpoint, conf
+    path=tmp_path/"db"
+    cfg=conf()
+    store=Store(path)
+    for ident,configuration,mode in (("a"*32,cfg.model_dump(exclude_none=True),"development"),
+                                      ("b"*32,config().model_dump(),"development"),
+                                      ("c"*32,cfg.model_dump(exclude_none=True),"competition")):
+        store.create(ident,configuration,mode)
+        store.update(ident,status="failed",evidence=encode_checkpoint(checkpoint(cfg)))
+    with TestClient(create_app(path,lambda:Stub()),base_url="http://localhost:8000") as c:
+        for ident in ("b"*32,"c"*32):
+            assert c.post("/api/v1/runs/"+ident+"/resume",json={}).status_code==409
+    monkeypatch.setenv("CODEFORGE_PUBLIC_ORIGIN","https://example.com")
+    monkeypatch.setenv("CODEFORGE_OPERATOR_TOKEN","a"*32)
+    with TestClient(create_app(path,lambda:Stub()),base_url="http://localhost:8000") as c:
+        headers={"Origin":"https://example.com","Authorization":"Bearer "+"a"*32}
+        for action in ("retry","resume"):
+            assert c.post("/api/v1/runs/"+("a"*32)+"/"+action,json={},headers=headers).status_code==409
