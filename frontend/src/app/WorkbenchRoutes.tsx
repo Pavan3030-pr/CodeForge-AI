@@ -16,7 +16,7 @@ export default function WorkbenchRoutes(p:Props){
  const serverEvidence=p.source.startsWith("API response");
  switch(p.route){
   case "repositories":return <Repositories drafts={p.drafts} onChange={p.onChange}/>;
-  case "factory":return <Factory onEvidence={p.onEvidence}/>;
+  case "factory":return <Factory onEvidence={p.onEvidence} drafts={p.drafts}/>;
   case "validation":return <Validation evidence={p.evidence} onEvidence={p.onEvidence} onInspect={p.onInspect} serverEvidence={serverEvidence}/>;
   case "inspector":return <Inspector evidence={p.evidence} selected={p.selected} onSelect={p.onSelect} serverEvidence={serverEvidence}/>;
   case "benchmarks":return <Benchmarks key={(p.evidence?.runId??"empty")+":"+String(p.evidence?.provenance?.manifestSha256??"legacy")} evidence={p.evidence}/>;

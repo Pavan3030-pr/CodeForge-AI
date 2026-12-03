@@ -116,3 +116,10 @@ def test_native_baseline_integrity(tmp_path):
     (tmp_path/"baseline-tests.log").write_text("CODEFORGE_PYTEST "+json.dumps(record)+"\n")
     with pytest.raises(ArtifactError):
         verify_baseline(tmp_path)
+
+def test_universal_plan_cannot_enter_competition_execution(tmp_path):
+    with TestClient(create_app(tmp_path/"db",competition_factory=FakeService),base_url="http://localhost:8000") as client:
+        plan={"schemaVersion":1,"mode":"universal","execution":"planning-only","config":competition_config(),"difficulty":"mixed"}
+        assert client.post("/api/v1/runs",json=plan).status_code==422
+        assert client.post("/api/v1/runs",json={**competition_config(),"mode":"universal"}).status_code==422
+        assert client.get("/api/v1/runs").json()["runs"]==[]
