@@ -6,6 +6,7 @@ import "@fontsource-variable/manrope";
 import "./styles/global.css";
 import "./styles/approved-design.css";
 import "./styles/editorial-reference.css";
+import "./styles/workbench-system.css";
 const element = document.getElementById("root");
 if (!element) throw new Error("Missing root");
 const root:HTMLElement=element;
