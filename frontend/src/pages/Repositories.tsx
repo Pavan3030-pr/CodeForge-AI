@@ -1,6 +1,6 @@
 import {SourceExplorer} from "../components/SourceExplorer";
 import {useState,type FormEvent} from "react";
-import {GitBranch,Plus,Trash2} from "lucide-react";
+import {GitBranch,Plus,Trash2} from "../components/icons";
 import {validate,makeDraft,type Draft} from "../features/repositories/model";
 export function Repositories({drafts,onChange}:{drafts:Draft[];onChange:(d:Draft[])=>void}){const [url,setUrl]=useState("");const [ref,setRef]=useState("main");const [error,setError]=useState("");const [notice,setNotice]=useState("");
 function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();setNotice("");const issue=validate(url,ref);if(issue){setError(issue);return;}const d=makeDraft(url,ref);if(drafts.some(x=>x.url===d.url&&x.ref===d.ref)){setError("This repository and revision are already saved.");return;}onChange([...drafts,d]);setError("");setUrl("");setRef("main");setNotice("Draft saved. No remote import has been performed.");}

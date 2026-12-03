@@ -2,7 +2,7 @@ import {TableHead} from "./Workbench";
 import {useState} from "react";
 import type {Passport,Audit} from "../features/pipeline/competition";
 import {traceMatrix,mutationMatrix,usageSummary,releaseChecklist} from "../features/evidence/analytics";
-import {ArrowRight,CheckCircle2,MinusCircle} from "lucide-react";
+import {ArrowRight,CheckCircle2,MinusCircle} from "./icons";
 
 export function PassportAnalytics({passport:p}:{passport:Passport}){
  const trace=traceMatrix(p),matrix=mutationMatrix(p);

@@ -1,7 +1,7 @@
 import {Fragment} from "react";
 import type {ReactNode} from "react";
 import {eligible,type Task} from "../features/evidence/model";
-import {FileSearch,Upload,ShieldCheck,AlertCircle} from "lucide-react";
+import {FileSearch,Upload,ShieldCheck,AlertCircle} from "./icons";
 export function Heading({kicker,title,description,action}:{kicker:string;title:string;description:string;action?:ReactNode}){return <header className="work-heading"><div className="page-heading"><p className="eyebrow">{kicker}</p><h1>{title}</h1><p>{description}</p></div>{action}</header>;}
 export function Empty({title,description}:{title:string;description:string}){return <div className="empty evidence-empty"><FileSearch size={34} strokeWidth={1.4}/><h2>{title}</h2><p>{description}</p><a href="#/validation" className="button secondary"><Upload size={16}/> Import evidence</a></div>;}
 export function Status({value}:{value:string}){return <span className={"status status-"+value}>{value.replaceAll("_"," ")}</span>;}

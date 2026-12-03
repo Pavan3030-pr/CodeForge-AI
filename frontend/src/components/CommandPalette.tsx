@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {Search,ArrowRight,X} from "lucide-react";
+import {Search,ArrowRight,X} from "./icons";
 import type {Route} from "../app/routes";
 export type Command={route:Route;title:string;description:string};
 export function CommandPalette({commands,onNavigate}:{commands:Command[];onNavigate:(route:Route)=>void}){

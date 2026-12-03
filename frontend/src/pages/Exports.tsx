@@ -1,6 +1,6 @@
 import {useState} from "react";
 import {ServerReport} from "../components/CompetitionEvidence";
-import {Download,CheckCircle2,AlertCircle} from "lucide-react";
+import {Download,CheckCircle2,AlertCircle} from "../components/icons";
 import {Heading,Empty,Manifest} from "../components/Workbench";
 import {submission,dataset,type Evidence} from "../features/evidence/model";
 import {downloadJson} from "../features/pipeline/model";

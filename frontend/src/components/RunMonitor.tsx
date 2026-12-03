@@ -1,5 +1,5 @@
 import {useEffect,useState,useRef} from "react";
-import {RefreshCw,CheckCircle2,Circle,Loader2,XCircle,MinusCircle} from "lucide-react";
+import {RefreshCw,CheckCircle2,Circle,Loader2,XCircle,MinusCircle} from "./icons";
 import {getRunStatus,cancelRun,restartRun} from "../services/api";
 import {stages,terminal,type RunState} from "../features/pipeline/runState";
 const labels={repository:"Repository analysis",requirements:"Task requirements",reference:"Reference solution",tests:"Independent tests",validation:"Validation gates",export:"Evidence packaging"};

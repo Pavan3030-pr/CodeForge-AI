@@ -1,6 +1,6 @@
 import {TableHead} from "./Workbench";
 import {useEffect,useRef,useState} from "react";
-import {FileCode2,Search,GitBranch,Boxes} from "lucide-react";
+import {FileCode2,Search,GitBranch,Boxes} from "./icons";
 import type {Draft} from "../features/repositories/model";
 import {inspectSource,readSource,type SourceSnapshot} from "../services/repository";
 import {compatibility} from "../features/repositories/compatibility";

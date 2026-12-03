@@ -1,6 +1,6 @@
 import {TableHead} from "./Workbench";
 import {useState} from "react";
-import {Download,ShieldCheck,RefreshCw} from "lucide-react";
+import {Download,ShieldCheck,RefreshCw} from "./icons";
 import {getAudit,downloadPackage,getPassport} from "../services/api";
 import type {Audit,Passport} from "../features/pipeline/competition";
 import {downloadJson} from "../features/pipeline/model";

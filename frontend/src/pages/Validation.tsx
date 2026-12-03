@@ -1,6 +1,6 @@
 import {ServerReport} from "../components/CompetitionEvidence";
 import {useEffect,useRef,useState} from "react";
-import {Upload,RefreshCw,ShieldCheck,ArrowRight,FileCheck2,Search} from "lucide-react";
+import {Upload,RefreshCw,ShieldCheck,ArrowRight,FileCheck2,Search} from "../components/icons";
 import {parseEvidence,eligible,gateIssues,type Evidence} from "../features/evidence/model";
 import {getEvidence} from "../services/api";
 import {Heading,Status,Meter,GateStatus,MetricStrip} from "../components/Workbench";

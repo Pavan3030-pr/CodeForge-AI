@@ -389,3 +389,16 @@ test("private dataset selection and non-inference readiness diagnostics",async({
  await expect(page.getByText("Host preflight blocked",{exact:true})).toBeVisible();
  await expect(page.getByText("Provider connectivity not checked. No model calls made.")).toBeVisible();
 });
+
+test("locked static icons render from the same-origin asset",async({page})=>{
+ await page.goto("/");
+ const use=page.locator("svg.lucide-arrow-right use").first();
+ await expect(use).toBeVisible();
+ const href=await use.getAttribute("href");
+ expect(href).toMatch(/^\/assets\/codeforge-icons-[a-f0-9]{16}\.svg#ArrowRight$/);
+ const response=await page.request.get(href!.split("#")[0]!);
+ expect(response.ok()).toBe(true);
+ expect(response.headers()["content-type"]).toContain("image/svg+xml");
+ expect(await response.text()).toContain('<symbol id="ArrowRight"');
+ await expect.poll(()=>use.evaluate(el=>(el as SVGGraphicsElement).getBBox().width)).toBeGreaterThan(0);
+});

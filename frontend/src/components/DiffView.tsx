@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {Columns2,AlignLeft,Download} from "lucide-react";
+import {Columns2,AlignLeft,Download} from "./icons";
 import {parseDiff,type DiffLine} from "../features/evidence/diff";
 export function DiffView({patch,label}:{patch:string;label:string}){
  const [mode,setMode]=useState<"split"|"raw">("split");const diff=parseDiff(patch);

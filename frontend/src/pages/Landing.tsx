@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {ArrowRight,Play,GitBranch,ShieldCheck,Boxes,ChartBar,Check,FileCode2,FileCheck2} from "lucide-react";
+import {ArrowRight,Play,GitBranch,ShieldCheck,Boxes,ChartBar,Check,FileCode2,FileCheck2} from "../components/icons";
 import {Brand,BrandLink} from "../components/Brand";
 import {EngineeringIllustration} from "../components/EngineeringIllustration";
 const examples=[

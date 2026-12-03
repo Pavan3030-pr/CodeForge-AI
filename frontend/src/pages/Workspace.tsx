@@ -1,4 +1,4 @@
-import {ArrowRight,Plus,Workflow,GitBranch,ShieldCheck} from "lucide-react";
+import {ArrowRight,Plus,Workflow,GitBranch,ShieldCheck} from "../components/icons";
 import type {Draft} from "../features/repositories/model";
 import {eligible,families,type Evidence} from "../features/evidence/model";
 import {Status,GateStatus,MetricStrip,TableHead} from "../components/Workbench";

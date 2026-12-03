@@ -1,7 +1,7 @@
 import {RunMonitor} from "../components/RunMonitor";
 import {loadRun,saveRun,type RunState} from "../features/pipeline/runState";
 import {useState,type FormEvent} from "react";
-import {Download,Play,GitBranch,RefreshCw} from "lucide-react";
+import {Download,Play,GitBranch,RefreshCw} from "../components/icons";
 import {competition,competitionRun,validateBudget} from "../features/pipeline/competition";
 import {downloadJson,taskFamilies,universalPlan} from "../features/pipeline/model";
 import type {Draft} from "../features/repositories/model";

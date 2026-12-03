@@ -1,5 +1,5 @@
 import {Component,lazy,Suspense,useEffect,useRef,useState,type ReactNode} from "react";
-import {Plus,LayoutGrid,GitBranch,Workflow,FlaskConical,Boxes,Package,Menu,X,FileSearch,ChartBar,FileCheck2,Settings as SettingsIcon} from "lucide-react";
+import {Plus,LayoutGrid,GitBranch,Workflow,FlaskConical,Boxes,Package,Menu,X,FileSearch,ChartBar,FileCheck2,Settings as SettingsIcon} from "../components/icons";
 import {CommandPalette} from "../components/CommandPalette";
 import {BrandLink} from "../components/Brand";
 import {Landing} from "../pages/Landing";
