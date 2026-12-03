@@ -1,9 +1,16 @@
+import importlib.util
 import json
 import os
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from scripts import live_universal_smoke as smoke
+# The operator CLI is intentionally outside the installed codeforge package.
+# Resolve its committed path without depending on pytest's working directory.
+spec = importlib.util.spec_from_file_location(
+    "live_universal_smoke", Path(__file__).resolve().parents[1] / "scripts" / "live_universal_smoke.py")
+smoke = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(smoke)
 
 def test_active_runs_is_read_only(tmp_path):
     database = tmp_path / "runs.sqlite3"
