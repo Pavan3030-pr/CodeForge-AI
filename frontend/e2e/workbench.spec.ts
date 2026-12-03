@@ -311,3 +311,19 @@ test("shared metric strip remains consistent across populated evidence views",as
   expect(await region.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
  }
 });
+
+test("compatibility scan uses pinned source paths without claiming universal execution",async({page})=>{
+ await page.route("https://api.github.com/repos/acme/shop/commits/main",r=>r.fulfill({json:{sha:"a".repeat(40)}}));
+ await page.route("https://api.github.com/repos/acme/shop/git/trees/**",r=>r.fulfill({json:{tree:["src/main.py","pyproject.toml","tests/conftest.py","src/index.ts","package.json","vitest.config.ts","vendor/main.cpp"].map(path=>({path,type:"blob",size:12})),truncated:false}}));
+ await page.goto("/#/repositories");
+ await page.getByLabel("GitHub repository URL").fill("https://github.com/acme/shop");
+ await page.getByRole("button",{name:"Save repository draft"}).click();
+ await page.getByRole("button",{name:"Inspect public source"}).click();
+ const scan=page.getByRole("region",{name:"Repository compatibility",exact:true});
+ await expect(scan.getByRole("heading",{name:"Compatibility scan"})).toBeVisible();
+ for(const signal of ["Python","TypeScript","Python packaging","Node package manifest","pytest config or fixture","Vitest config"])await expect(scan.getByRole("cell",{name:signal,exact:true})).toBeVisible();
+ await expect(scan.getByRole("cell",{name:"C++",exact:true})).toHaveCount(0);
+ await expect(scan.getByText("Universal execution is not enabled for this repository.",{exact:false})).toBeVisible();
+ await auditNewView(page);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
+});
