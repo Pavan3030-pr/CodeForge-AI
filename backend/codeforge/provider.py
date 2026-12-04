@@ -59,6 +59,11 @@ class ChatProvider:
             "max_tokens": limit, "temperature": 0.2,
             "provider": {"allow_fallbacks": False, "max_price": {"prompt": 0, "completion": 0, "request": 0}},
             "usage": {"include": True}}
+        # Enable JSON mode only for an explicitly named compatible free model.
+        # Never silently reroute to another model or ignore required parameters.
+        if self.model == "recursive/flint-v1.1:free":
+            body["response_format"] = {"type": "json_object"}
+            body["provider"]["require_parameters"] = True
         request = Request(self.endpoint, data=json.dumps(body).encode(), method="POST",
                           headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
         try:

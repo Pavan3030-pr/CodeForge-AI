@@ -331,3 +331,14 @@ def test_reference_response_diagnostics(monkeypatch,client_provider,content,fini
     assert row["response_status"]==expected and row["output_limit"]==8192
     assert budget.used_tokens==100 and row["cost_usd"]==0
     assert json.loads(opener.open.call_args.args[0].data)["max_tokens"]==8192
+
+
+def test_flint_11_requires_json_mode_without_paid_fallback(monkeypatch):
+    model=provider.ChatProvider("https://openrouter.ai/api/v1/chat/completions","test","recursive/flint-v1.1:free")
+    opener=install_response(monkeypatch,{"usage":{"total_tokens":10,"cost":0},"choices":[{"message":{"content":"{}"}}]})
+    assert model.generate("reference developer","prompt",Budget(20000,60))=={}
+    body=json.loads(opener.open.call_args.args[0].data)
+    assert body["response_format"]=={"type":"json_object"}
+    assert body["provider"]=={"allow_fallbacks":False,"require_parameters":True,"max_price":{"prompt":0,"completion":0,"request":0}}
+    assert body["model"]=="recursive/flint-v1.1:free"
+    assert "models" not in body and "plugins" not in body
