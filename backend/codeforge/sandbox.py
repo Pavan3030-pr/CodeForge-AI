@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 import selectors
@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import uuid
 from .budget import Budget
+from .traceability import case_outcomes
 
 @dataclass(frozen=True)
 class Result:
@@ -15,6 +16,7 @@ class Result:
     errors: int = 0
     exit_code: int = -1
     detail: str = ""
+    cases: dict[str, str] = field(default_factory=dict)
 
     @property
     def passed(self):
@@ -83,7 +85,8 @@ class DockerSandbox:
             if obj["skipped"] or obj["expectedFailures"] or obj["unexpectedSuccesses"]:
                 return Result(detail="Skipped or expected-failure tests are not accepted")
             return Result(obj["tests"], obj["failures"], obj["errors"], proc.returncode,
-                          f"{obj['tests']} tests; {obj['failures']} assertion failures; {obj['errors']} errors")
+                          f"{obj['tests']} tests; {obj['failures']} assertion failures; {obj['errors']} errors",
+                          case_outcomes(obj))
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             return Result(detail="Sandbox execution unavailable or invalid report")
         finally:

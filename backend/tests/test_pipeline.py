@@ -58,7 +58,9 @@ class FixtureProvider:
         if role == "independent test":
             assert "REFERENCE CHANGES" not in prompt
             assert REFERENCE not in prompt
-            return {"code":TESTS}
+            return {"code":TESTS, "trace":[
+                {"requirement":1, "tests":["test_feature.CouponTests.test_discount"]},
+                {"requirement":2, "tests":["test_feature.CouponTests.test_negative","test_feature.CouponTests.test_excess"]}]}
         if role == "independent solver":
             assert REFERENCE not in prompt
             assert TESTS not in prompt
@@ -93,6 +95,10 @@ def test_real_container_validation():
     assert result["benchmarks"][0]["model"] == "deterministic-ci-fixture"
     assert task["passport"]["commit"] == result["commit"]
     assert len(task["repeatEvidence"]) == 3
+    assert task["traceability"]["status"] == "mapped"
+    assert len(task["traceability"]["requirements"]) == 2
+    assert all(r["referencePassed"] for r in task["traceability"]["requirements"])
+    assert len(task["passport"]["traceabilitySha256"]) == 64
     assert all(m["patch"] for m in task["mutationEvidence"])
     assert "_test_source" not in task
     assert stages[-1][:2] == ("export","passed")
