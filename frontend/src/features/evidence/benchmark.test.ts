@@ -30,3 +30,23 @@ describe("Benchmark generation binding",()=>{
   expect(()=>parseBenchmark({...report,models:["a","b"],model_identities:{a:"model-a",b:" MODEL-A "},expected_attempts:4},boundEvidence)).toThrow(/identities/);
  });
 });
+
+describe("Universal controlled benchmark import",()=>{
+ const passport={referenceSha256:"b".repeat(64),testSha256:"c".repeat(64)};
+ const t={...evidence.tasks[0]!,status:"accepted" as const,referencePatch:"+ref",testPatch:"+test",repeatsPassed:3,mutantsKilled:3,passport,
+ checks:["baseline_feature","reference_feature","regression","repeatability"].map(name=>({name,outcome:"pass" as const,detail:"fixture"}))};
+ const e:Evidence={...evidence,repository:"https://github.com/acme/shop",commit:"d".repeat(40),tasks:[t],provenance:{adapter:"python-unittest-v1"}};
+ const a={...row,taskId:t.id,costUsd:0,promptSha256:"e".repeat(64)};
+ const r={kind:"universal-benchmark-v1",schemaVersion:1,source_run_id:e.runId,repository:e.repository,base_commit:e.commit,adapter:"python-unittest-v1",fixture:true,source_evidence_sha256:"a".repeat(64),tasks:[t.id],models:["a","b"],model_identities:{a:"model-a",b:"model-b"},task_bindings:{[t.id]:passport},task_specs:{[t.id]:[t.title,t.family,t.difficulty,t.requirements]},budget_per_attempt:a.budget,repetitions:1,expected_attempts:2,records:[a,{...a,model:"b",providerModel:"model-b"}]};
+ it("binds fixture comparisons without claiming live results",()=>expect(parseBenchmark(r,e)).toMatchObject({bound:true,universal:true,fixture:true,expected:2}));
+ it("rejects changed source, task specification, or passport",()=>{
+  expect(()=>parseBenchmark({...r,source_run_id:"different"},e)).toThrow(/identity/);
+  expect(()=>parseBenchmark(r,{...e,tasks:[{...t,requirements:["Different requirement"]}]})).toThrow(/specification/);
+  expect(()=>parseBenchmark({...r,task_bindings:{[t.id]:{...passport,testSha256:"f".repeat(64)}}},e)).toThrow(/passport/);
+ });
+ it("rejects inconsistent prompts and nonzero or unknown charges on valid trials",()=>{
+  expect(()=>parseBenchmark({...r,records:[a,{...r.records[1],promptSha256:"f".repeat(64)}]},e)).toThrow(/prompt/);
+  expect(()=>parseBenchmark({...r,records:[{...a,costUsd:null}]},e)).toThrow(/cost/);
+  expect(()=>parseBenchmark({...r,records:[{...a,tokens:1001}]},e)).toThrow(/budget/);
+ });
+});

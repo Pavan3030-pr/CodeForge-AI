@@ -419,3 +419,24 @@ test("Universal trace displays observed associations and does not invent missing
  await expect(page.getByText("Universal mapping unavailable or incomplete. No association is inferred.")).toBeVisible();
  await expect(page.getByRole("heading",{name:"Universal requirement trace"})).toHaveCount(0);
 });
+
+test("Universal benchmark report binds to task passports and displays equal-budget attempts",async({page})=>{
+ const passport={referenceSha256:"b".repeat(64),testSha256:"c".repeat(64)};
+ const t={...task,passport};
+ const e={...fixture,tasks:[t],provenance:{adapter:"python-unittest-v1"},benchmarks:[]};
+ const budget={tokens:1000,seconds:60};
+ const a={taskId:t.id,model:"solver-a",providerModel:"fixture-a",repetition:1,outcome:"pass",category:"all_requirements_passed",reward:1,tokens:100,durationMs:100,costUsd:0,fixture:true,budget,promptSha256:"e".repeat(64)};
+ const report={kind:"universal-benchmark-v1",schemaVersion:1,source_run_id:e.runId,repository:e.repository,base_commit:e.commit,adapter:e.provenance.adapter,fixture:true,source_evidence_sha256:"d".repeat(64),tasks:[t.id],models:["solver-a","solver-b"],model_identities:{"solver-a":"fixture-a","solver-b":"fixture-b"},task_bindings:{[t.id]:passport},task_specs:{[t.id]:[t.title,t.family,t.difficulty,t.requirements]},budget_per_attempt:budget,repetitions:1,expected_attempts:2,records:[a,{...a,model:"solver-b",providerModel:"fixture-b"}]};
+ await page.goto("/#/validation");
+ await page.getByLabel("Import evidence JSON").setInputFiles({name:"universal.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(e))});
+ await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();
+ await page.evaluate(()=>{location.hash="#/benchmarks"});
+ await page.getByLabel("Import benchmark JSON").setInputFiles({name:"benchmark.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(report))});
+ await expect(page.getByText(/Run and task passport identifiers match/)).toBeVisible();
+ await expect(page.getByText(/Fixture benchmark · not live model performance/)).toBeVisible();
+ await expect(page.getByRole("heading",{name:"solver-a"})).toBeVisible();
+ await expect(page.getByRole("heading",{name:"solver-b"})).toBeVisible();
+ await auditNewView(page);
+ await page.getByLabel("Import benchmark JSON").setInputFiles({name:"wrong.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({...report,source_run_id:"different"}))});
+ await expect(page.getByRole("alert")).toContainText("identity");
+});
