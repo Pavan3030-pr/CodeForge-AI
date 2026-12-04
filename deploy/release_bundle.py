@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ("README.md", "backend/codeforge", "backend/pyproject.toml",
            "backend/requirements-harbor.lock", "backend/scripts/backup_database.py",
-           "backend/scripts/replay_universal.py", "backend/scripts/curate_dataset.py",
+           "backend/scripts/replay_universal.py", "backend/scripts/curate_dataset.py", "backend/scripts/benchmark_universal.py",
            "backend/sandbox/Dockerfile", "backend/sandbox/runner.py",
            "backend/sandbox/adapters/Dockerfile", "backend/sandbox/adapters/runner.py",
            "deploy/README.md", "deploy/backend.env.example", "deploy/start_backend.py",
@@ -56,7 +56,7 @@ def verify(archive):
         if not isinstance(files, dict) or set(files) != set(names) - {MANIFEST}:
             raise ValueError("Archive manifest mismatch")
         required = {"backend/codeforge/api.py", "backend/requirements-harbor.lock",
-                    "backend/scripts/replay_universal.py", "backend/scripts/curate_dataset.py",
+                    "backend/scripts/replay_universal.py", "backend/scripts/curate_dataset.py", "backend/scripts/benchmark_universal.py",
                     "backend/sandbox/Dockerfile", "backend/sandbox/runner.py",
                     "backend/sandbox/adapters/Dockerfile", "backend/sandbox/adapters/runner.py",
                     "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py",

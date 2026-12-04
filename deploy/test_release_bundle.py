@@ -207,7 +207,7 @@ class ReleaseTests(unittest.TestCase):
             p = Path(tmp) / "release.zip"
             files = {name: b"fixture" for name in (
                 "backend/codeforge/api.py", "backend/requirements-harbor.lock",
-                "backend/scripts/replay_universal.py", "backend/scripts/curate_dataset.py",
+                "backend/scripts/replay_universal.py", "backend/scripts/curate_dataset.py", "backend/scripts/benchmark_universal.py",
                 "backend/sandbox/Dockerfile", "backend/sandbox/runner.py",
                 "backend/sandbox/adapters/Dockerfile", "backend/sandbox/adapters/runner.py",
                 "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py", "deploy/artifact_backup.py", "deploy/verify_deployment.py",
