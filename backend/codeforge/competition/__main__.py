@@ -17,7 +17,10 @@ def execute():
     parser.add_argument("--seconds",type=int,default=7200)
     parser.add_argument("--resume",action="store_true",help="Continue a benchmark from committed attempt checkpoints")
     parser.add_argument("--resume-from",type=Path,help="Verified previous generation directory; write to a NEW --out directory")
+    parser.add_argument("--one-task",action="store_true",help="Private fresh diagnostic: attempt only the first required family, retain full validation evidence")
     args=parser.parse_args()
+    if args.one_task and (args.action!="generate" or args.resume_from is not None):
+        parser.error("--one-task requires fresh generation")
     if args.resume_from is not None and args.action!="generate":
         parser.error("--resume-from is only supported for generate")
     if args.resume and args.action!="benchmark":
@@ -60,6 +63,8 @@ def execute():
         result=run_baseline(prepare_clone(args.source),args.out)
         print(f"Baseline: {len(result['passed'])} passed, {len(result['skipped'])} expected platform skips")
         return 0
+    if args.one_task:
+        return 0 if run_live(args.source,args.out,args.tokens,args.seconds,one_task=True) else 2
     return 0 if run_live(args.source,args.out,args.tokens,args.seconds,args.resume_from) else 2
 
 def main():

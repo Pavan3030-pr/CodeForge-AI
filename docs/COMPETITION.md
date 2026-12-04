@@ -153,3 +153,28 @@ Generation prompts now specify the exact task schema and distinguish a new obser
 ### Live execution incident diagnostics
 
 Set the three CODEFORGE_AI variables on the trusted backend host, never in frontend variables or tracked files. The example model is illustrative; availability can change. Inspect a generation with `python -m codeforge.competition status --run live-work/generation-03`. This is read-only and makes no provider calls. A pending request may be active, interrupted or missing verifiable accounting: preserve the directory, check the actual process and provider activity, and do not manually clear the pending flag. Older journals lack request metadata; the failure cannot be reconstructed from that alone. New journals include request role, UTC start and known failure category (no prompt or key). Locally rejected budget/cancellation before dispatch does not create unresolved accounting. Unknown network outcomes remain fail-closed. CLI exits cleanly on checkpoint/configuration errors; no automatic paid fallback or quota bypass is used.
+
+
+## M13 — quota-aware live diagnostic and execution feedback
+
+The real competition generation path checks the account's free-model remaining
+request count through the fixed OpenRouter metadata endpoint before repository
+preparation. An exhausted or unverifiable allowance blocks the worker without
+an inference call; the run timeline records the reason. This is a point-in-time
+check, not a reservation. Per-minute, provider-specific and concurrent external
+usage restrictions can still reject later requests. Two invalid model responses
+in the same live run stop additional candidate generation; prior evidence and
+accepted packages are retained. No automatic quota retry, paid fallback, or
+relaxed validation is introduced.
+
+From the private backend host, while production generation is idle, use
+`python -m codeforge.competition generate --source /private/new/click --out /private/new/evidence --one-task`
+to test only the first required family with the existing full validation gates
+and normal attempt limit. A verified result is a single genuine package, not a
+completed five-task competition run. The manifest remains explicitly incomplete.
+The same-model checkpoint may be reused by the existing CLI resume workflow only
+if all original source, novelty and usage verification conditions still pass.
+Never run this private CLI concurrently with the production worker.
+The browser now polls run status immediately and every two seconds until a
+terminal state or a status-request error. Polling does not simulate progress or
+shorten external inference or native test execution.

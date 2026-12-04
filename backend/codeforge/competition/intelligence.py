@@ -3,6 +3,7 @@ import ast
 import json
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from .baseline import REPOSITORY, checked
 
@@ -12,6 +13,14 @@ class Segment:
     start: int
     end: int
     text: str
+
+    @cached_property
+    def text_terms(self):
+        return frozenset(terms(self.text))
+
+    @cached_property
+    def path_terms(self):
+        return frozenset(terms(self.path))
 
 def terms(text):
     return set(re.findall(r"[a-z][a-z0-9_]{2,}", text.lower())) - {
@@ -44,12 +53,12 @@ def symbols(root, file):
 def retrieve(segments, query, focus, limit=11500):
     words=terms(query)
     def rank(s):
-        return len(words & terms(s.text))*3 + (4 if s.path==focus else 0) + len(words & terms(s.path))
-    ranked=sorted(segments,key=lambda s:(-rank(s),s.path,s.start))
+        return len(words & s.text_terms)*3 + (4 if s.path==focus else 0) + len(words & s.path_terms)
+    ranked=sorted(((rank(s),s) for s in segments),key=lambda pair:(-pair[0],pair[1].path,pair[1].start))
     selected=[]
     used=0
-    for s in ranked:
-        if rank(s)==0:
+    for score,s in ranked:
+        if score==0:
             break
         block=f"\n[{s.path}:{s.start}-{s.end}]\n{s.text}\n"
         if used+len(block)>limit:
@@ -100,7 +109,7 @@ def review_candidate(provider, budget, spec, segments, upstream_sha, prior):
     prompt=("Review proposed NEW feature against untrusted upstream source excerpts at commit "+upstream_sha+
         ". Reject existing behavior, bug fixes, unsafe tasks or semantic duplicates of prior accepted specs. "
         "Return JSON {verdict: novel|existing|duplicate|unsafe|uncertain, rationale:string, citations:[{path,start,end}]}. "
-        "Cite exact supplied excerpt ranges. Novel means no matching behavior found in reviewed excerpts; uncertainty must be explicit. "
+        "Use only citation objects copied from the exact supplied [path:start-end] headers; do not invent or narrow line ranges. Novel means no matching behavior found in reviewed excerpts; uncertainty must be explicit. "
         "\nCandidate: "+spec.model_dump_json()+"\nPrior: "+json.dumps(prior)+"\nExcerpts:"+render(selected))
     response=provider.generate("independent novelty and diversity reviewer",prompt,budget)
     verdict=response.get("verdict")

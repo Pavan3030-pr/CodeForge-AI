@@ -342,3 +342,39 @@ def test_flint_11_requires_json_mode_without_paid_fallback(monkeypatch):
     assert body["provider"]=={"allow_fallbacks":False,"require_parameters":True,"max_price":{"prompt":0,"completion":0,"request":0}}
     assert body["model"]=="recursive/flint-v1.1:free"
     assert "models" not in body and "plugins" not in body
+
+
+@pytest.mark.parametrize("payload,expected",[
+    ({"data":{"free_model_daily_requests":{"remaining":50}}},50),
+    ({"data":{"free_model_daily_requests":{"remaining":0}}},"provider_quota"),
+    ({"data":{"free_model_daily_requests":{"remaining":True}}},"provider_quota_unavailable"),
+    ({"data":{"free_model_daily_requests":{"remaining":-1}}},"provider_quota_unavailable"),
+    ({"data":{}},"provider_quota_unavailable"),
+    ({"oversize":"x"*65537},"provider_quota_unavailable"),
+])
+def test_free_quota_metadata(monkeypatch,client_provider,payload,expected):
+    opener=install_response(monkeypatch,payload)
+    budget=Budget(10000,60)
+    if type(expected) is int:
+        assert client_provider.check_free_quota(budget)==expected
+    else:
+        with pytest.raises(provider.ProviderFailure,match=expected):
+            client_provider.check_free_quota(budget)
+    req=opener.open.call_args.args[0]
+    assert req.full_url=="https://openrouter.ai/api/v1/key"
+    assert req.get_method()=="GET"
+    assert client_provider.usage==[] and budget.used_tokens==0
+
+def test_free_quota_metadata_transport_error(monkeypatch,client_provider):
+    opener=Mock()
+    opener.open.side_effect=URLError("offline")
+    monkeypatch.setattr(provider,"build_opener",lambda *a:opener)
+    with pytest.raises(provider.ProviderFailure,match="provider_quota_unavailable"):
+        client_provider.check_free_quota(Budget(10000,60))
+
+
+@pytest.mark.parametrize("role,limit",[("independent test writer",8192),("adversarial mutation",8192),("task requirements",4096)])
+def test_role_specific_code_output_limit(monkeypatch,client_provider,role,limit):
+    opener=install_response(monkeypatch,{"usage":{"total_tokens":10,"cost":0},"choices":[{"message":{"content":"{}"}}]})
+    assert client_provider.generate(role,"prompt",Budget(20000,60))=={}
+    assert json.loads(opener.open.call_args.args[0].data)["max_tokens"]==limit

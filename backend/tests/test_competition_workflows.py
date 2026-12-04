@@ -1285,3 +1285,100 @@ def test_provider_env_rejects_invalid_key(monkeypatch,key):
     monkeypatch.setenv("CODEFORGE_AI_KEY",key)
     with pytest.raises(ValueError,match="contains invalid characters"):
         ChatProvider.from_env()
+
+
+def test_live_quota_blocks_before_clone(tmp_path,monkeypatch):
+    provider=real_test_provider()
+    def blocked(budget):
+        raise ProviderFailure("provider_quota")
+    monkeypatch.setattr(provider,"check_free_quota",blocked)
+    def unexpected(*args):
+        pytest.fail("Repository work must not start with exhausted quota")
+    monkeypatch.setattr(f,"prepare_clone",unexpected)
+    events=[]
+    with pytest.raises(ProviderFailure,match="provider_quota"):
+        f.generate(tmp_path/"source",tmp_path/"out",provider,progress=lambda *x:events.append(x))
+    assert events[-1][0:2]==("repository","failed")
+    assert not (tmp_path/"out").exists()
+
+@pytest.mark.parametrize("failures",[0,1,2])
+def test_live_provider_stops_repeated_malformed_responses(tmp_path,monkeypatch,orchestration,failures):
+    provider=real_test_provider()
+    monkeypatch.setattr(provider,"check_free_quota",lambda budget:50)
+    def generate(role,prompt,budget):
+        family=next(k for k in f.FAMILIES if "Family: "+k in prompt)
+        return spec_for(family).model_dump()
+    monkeypatch.setattr(provider,"generate",generate)
+    calls=[]
+    def build(root,candidate,p,budget,spec,context,baseline,**kwargs):
+        calls.append(spec.family)
+        if len(calls)<=failures:
+            raise ProviderFailure("provider_invalid_response")
+        return orchestration(root,candidate,p,budget,spec,context,baseline,**kwargs)
+    monkeypatch.setattr(f,"build_candidate",build)
+    out=tmp_path/"out"
+    events=[]
+    assert f.generate(tmp_path,out,provider,progress=lambda *x:events.append(x))==(failures<2)
+    manifest=read_manifest(out)
+    if failures==2:
+        assert len(calls)==2 and manifest["accepted"]==[]
+        assert events[-1][0:2]==("validation","failed")
+    else:
+        assert len(manifest["accepted"])==5
+    assert any("Free-model quota available: 50" in event[2] for event in events)
+
+
+def test_live_rate_limit_stops_without_more_candidates(tmp_path,monkeypatch,orchestration):
+    provider=real_test_provider()
+    monkeypatch.setattr(provider,"check_free_quota",lambda budget:50)
+    def rejected(*args):
+        raise ProviderFailure("provider_rate_limit")
+    monkeypatch.setattr(provider,"generate",rejected)
+    out=tmp_path/"out"
+    assert not f.generate(tmp_path,out,provider)
+    assert len(read_manifest(out)["attempts"])==1
+
+@pytest.mark.parametrize("accepted",[True,False])
+def test_one_task_diagnostic_never_claims_five_package_gate(tmp_path,monkeypatch,orchestration,accepted):
+    if not accepted:
+        def rejected(*args,**kwargs):
+            raise ValueError("Rejected diagnostic")
+        monkeypatch.setattr(f,"build_candidate",rejected)
+    out=tmp_path/"out"
+    assert not f.generate(tmp_path,out,Generator(),one_task=True)
+    manifest=read_manifest(out)
+    assert len(manifest["accepted"])==int(accepted)
+    assert len(manifest["attempts"])==(1 if accepted else 3)
+    assert not manifest["matrix_and_mutation_ready"] and not manifest["submission_ready"]
+    assert {row["family"] for row in manifest["attempts"]}=={next(iter(f.FAMILIES))}
+
+@pytest.mark.parametrize("verified,fixture,expected",[(1,False,True),(0,False,False),(1,True,False)])
+def test_one_task_cli_result(tmp_path,monkeypatch,verified,fixture,expected):
+    from codeforge.competition import artifacts
+    monkeypatch.setattr(ChatProvider,"from_env",lambda:Generator())
+    def generate(*args,**kwargs):
+        assert kwargs["one_task"] is True
+        return False
+    monkeypatch.setattr(f,"generate",generate)
+    monkeypatch.setattr(artifacts,"report",lambda out:{"verified":verified,"fixtureOnly":fixture})
+    assert f.run_live(tmp_path,tmp_path/"out",10000,60,one_task=True)==expected
+
+def test_one_task_rejects_resume(tmp_path,monkeypatch):
+    monkeypatch.setattr(ChatProvider,"from_env",lambda:Generator())
+    with pytest.raises(ValueError,match="fresh output"):
+        f.run_live(tmp_path,tmp_path/"out",10000,60,tmp_path/"previous",one_task=True)
+
+def test_cli_one_task_option(tmp_path,monkeypatch):
+    monkeypatch.setattr(sys,"argv",["codeforge","generate","--source",str(tmp_path),"--out",str(tmp_path/"out"),"--one-task"])
+    def run(*args,**kwargs):
+        assert kwargs=={"one_task":True}
+        return True
+    monkeypatch.setattr(cli,"run_live",run)
+    assert cli.main()==0
+
+@pytest.mark.parametrize("action,extra",[("baseline",[]),("generate",["--resume-from","previous"])])
+def test_cli_one_task_rejects_invalid_combinations(monkeypatch,action,extra):
+    monkeypatch.setattr(sys,"argv",["codeforge",action,"--one-task",*extra])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code==2

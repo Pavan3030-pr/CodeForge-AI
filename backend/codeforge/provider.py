@@ -45,12 +45,31 @@ class ChatProvider:
             raise ValueError("CODEFORGE_AI_KEY contains invalid characters")
         return cls(endpoint, key, model)
 
+    def check_free_quota(self, budget):
+        """Bounded, credential-private metadata request; never dispatch inference."""
+        timeout = budget.seconds(5)
+        request = Request("https://openrouter.ai/api/v1/key",
+                          headers={"Authorization": "Bearer " + self.key})
+        try:
+            with build_opener(NoRedirect()).open(request, timeout=timeout) as res:
+                raw = res.read(65537)
+            if len(raw) > 65536:
+                raise ValueError("Oversized quota metadata")
+            remaining = json.loads(raw)["data"]["free_model_daily_requests"]["remaining"]
+            if type(remaining) is not int or remaining < 0:
+                raise ValueError("Invalid free quota metadata")
+        except (OSError, ValueError, KeyError, TypeError):
+            raise ProviderFailure("provider_quota_unavailable") from None
+        if remaining == 0:
+            raise ProviderFailure("provider_quota")
+        return remaining
+
     def generate(self, role, prompt, budget):
         if self.blocked:
             raise ProviderFailure(self.blocked)
         # A conservative input allowance; actual reported usage is mandatory.
         estimate = len(prompt.encode("utf-8")) + 300
-        limit = min(8192 if role == "reference developer" else 4096, budget.remaining_tokens - estimate)
+        limit = min(8192 if role in {"reference developer", "independent test writer", "adversarial mutation"} else 4096, budget.remaining_tokens - estimate)
         if limit < 256:
             raise PreflightBudgetExceeded("Insufficient remaining model budget")
         body = {"model": self.model, "messages": [

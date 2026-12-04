@@ -41,7 +41,7 @@ def normalize_difficulty(raw,entry):
     return raw
 
 def reference(provider,budget,context,feedback=""):
-    return provider.generate("reference developer",context+"\nReturn JSON {patch: unified git diff}. Modify existing src/click Python files only. "+feedback,budget)["patch"]
+    return provider.generate("reference developer",context+"\nReturn exactly one JSON object with key patch whose value is a complete unified git diff string. Include diff --git, ---/+++ and correct @@ hunk headers and source context. Use minimal changes to existing src/click Python files only; do not copy whole files, omit hunks, or include explanatory prose. "+feedback,budget)["patch"]
 
 def independent_tests(provider,budget,context,requirements,feedback=""):
     raw=provider.generate("independent test writer",context+
@@ -93,8 +93,9 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         nop,oracle=validate_matrix(task,folder,budget,progress)
         write_json(folder/"matrix.json",{"nop":nop,"oracle":oracle})
         if accepted(nop,oracle):
+            progress("validation","running","Generating independent adversarial mutation proposals")
             raw=provider.generate("adversarial mutation",context+"\nReference patch:\n"+patch+
-                "\nReturn JSON {patches:[three distinct complete unified git diffs from baseline]}. "
+                "\nReturn exactly one JSON object with key patches containing three distinct complete unified git diff strings against the original baseline. Keep each variant minimal; no prose or omitted hunks. "
                 "Each must be a plausible wrong implementation, preserve existing behavior, and modify only existing src/click Python files. No test access.",budget)
             progress("validation","running","Oracle repetitions and adversarial mutations")
             repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,raw["patches"],folder,budget,progress)
@@ -120,10 +121,19 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         iteration+=1
     raise ValueError("Harbor matrix failed after bounded repair")
 
-def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None,resume_from=None,inherited_usage=None,durable_usage=False):
+def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=None,checkpoint=None,resume_from=None,inherited_usage=None,durable_usage=False,one_task=False):
     progress=progress or (lambda *args: None)
     budget=Budget(tokens,seconds,checkpoint=checkpoint)
     budget.seconds()
+    live_provider = isinstance(provider, ChatProvider)
+    if live_provider:
+        progress("repository", "running", "Checking remaining free-model requests (no inference)")
+        try:
+            remaining = provider.check_free_quota(budget)
+        except ProviderFailure as exc:
+            progress("repository", "failed", exc.category + "; no repository work or inference started")
+            raise
+        progress("repository", "running", f"Free-model quota available: {remaining} requests")
     progress('repository','running','Cloning pinned Click baseline')
     root=prepare_clone(root,budget)
     if out.exists():
@@ -133,6 +143,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
     progress('repository','running','Running native Click pytest baseline')
     baseline=run_baseline(root,out,budget)
     budget.seconds()
+    progress("repository","running","Fetching official upstream snapshot and indexing source")
     upstream=out/"upstream"
     upstream_sha=upstream_snapshot(upstream,budget)
     baseline_index=index(root)
@@ -201,6 +212,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 if sig in seen or any(p["duplicate"] for p in entry["similarity"]):
                     raise ValueError("Duplicate or highly overlapping requirements")
                 entry["phase"]="novelty"
+                progress("requirements","running",f"{family}: screening candidate {attempt}/3 against upstream")
                 review=review_candidate(provider,budget,spec,upstream_index,upstream_sha,prior)
                 write_json(candidate/"novelty-review.json",review)
                 if review["verdict"]!="novel":
@@ -230,6 +242,13 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                     record_attempt("provider_usage_unresolved")
                     return False
                 record_attempt(exc.category)
+                # Two malformed responses in a live run are enough to stop
+                # wasting free quota on a likely incompatible model. Preserve
+                # accepted packages and attempt records for operator recovery.
+                if live_provider and exc.category == "provider_invalid_response":
+                    if sum(a["category"] == "provider_invalid_response" for a in attempts) >= 2:
+                        progress("validation","failed","Repeated invalid model responses; verify model compatibility before retry")
+                        return False
                 if exc.category in {"provider_auth","provider_rate_limit","provider_transport","provider_quota","provider_cost_unverified","provider_usage_unresolved"}:
                     return False
             except RunCancelled:
@@ -245,6 +264,9 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 record_attempt("candidate_rejected")
         else:
             progress("validation","running",f"{family}: all attempts rejected; continuing other families")
+        if one_task:
+            progress("validation","running","Single-family diagnostic ended; five-package gate remains incomplete")
+            break
     progress("export","running","Preparing persistent evidence")
     return len(records)==5
 
@@ -274,20 +296,25 @@ def validate_live_parent(previous,out,model):
             raise ValueError("Checkpoint includes unverified or nonzero inference cost")
     return {**manifest,"provider_usage":usage}
 
-def run_live(root,out,tokens,seconds,resume_from=None):
+def run_live(root,out,tokens,seconds,resume_from=None,one_task=False):
     from .artifacts import report
     provider=ChatProvider.from_env()
     if not 1000<=tokens<=500000 or not 60<=seconds<=7200:
         raise ValueError("Invalid generation budget")
     if out.exists():
         raise FileExistsError("Use a new output directory for each generation")
+    if one_task and resume_from is not None:
+        raise ValueError("Single-task diagnostic requires fresh output")
     inherited=[]
     if resume_from is not None:
         inherited=validate_live_parent(resume_from,out,provider.model)["provider_usage"]
     def progress(stage,outcome,detail):
         print(f"[{stage}] {outcome}: {detail}",flush=True)
     complete=generate(root,out,provider,tokens,seconds,progress=progress,resume_from=resume_from,
-                      inherited_usage=inherited,durable_usage=True)
+                      inherited_usage=inherited,durable_usage=True,one_task=one_task)
     verification=report(out)
+    if one_task:
+        print(f'DIAGNOSTIC_VERIFIED {verification["verified"]}/1; not a complete submission',flush=True)
+        return verification["verified"]==1 and verification["fixtureOnly"] is False
     print(f'GENERATION_VERIFIED {verification["verified"]}/5; submission audit still required',flush=True)
     return bool(complete and verification["fivePackageGate"])

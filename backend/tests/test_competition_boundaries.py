@@ -115,3 +115,23 @@ def test_cancelled_process_writes_log(tmp_path):
     with pytest.raises(subprocess.TimeoutExpired):
         proc.execute([sys.executable,"-c","import time; time.sleep(30)"],cwd=tmp_path,env=os.environ,timeout=.2,log=log)
     assert "stopped before completion" in log.read_text()
+
+
+def test_retrieval_term_cache_preserves_rank_and_reuses_terms(monkeypatch):
+    from codeforge.competition import intelligence as intel
+    segments=[intel.Segment("src/click/a.py",1,2,"alpha beta"),
+              intel.Segment("src/click/b.py",1,2,"beta gamma"),
+              intel.Segment("tests/test_alpha.py",1,2,"alpha gamma")]
+    original=intel.terms
+    calls=[]
+    def counted(text):
+        calls.append(text)
+        return original(text)
+    monkeypatch.setattr(intel,"terms",counted)
+    first=intel.retrieve(segments,"alpha beta","src/click/a.py")
+    assert first[0] is segments[0]
+    assert len(calls)==1+2*len(segments)
+    assert intel.retrieve(segments,"alpha beta","src/click/a.py")==first
+    assert len(calls)==2+2*len(segments)
+    assert intel.retrieve(segments,"gamma","src/click/b.py")[0] is segments[1]
+    assert len(calls)==3+2*len(segments)
