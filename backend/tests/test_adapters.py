@@ -174,7 +174,7 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
         assert len(test_prompts)==2
         assert "std::abort()" in task["testRepair"]["originalTestPatch"]
         assert "3 errors" in task["testRepair"]["originalBaseline"]
-        assert "3 assertion failures" in task["testRepair"]["repairedBaseline"]
+        assert "2 assertion failures" in task["testRepair"]["repairedBaseline"]
         assert len(reviews)==len(task["testReviews"])==2
         assert all(not item["changed"] for item in task["testReviews"])
     else:
@@ -190,6 +190,7 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
     assert observed["passed"], observed
     assert observed["modelCalls"] == 0 and len(observed["checks"]) == 7
     assert observed["adapter"] == ident
+    assert observed["traceCasesMatched"] is True
     broken=tmp_path/"broken"
     loader(conf,broken,None)
     feature=broken/"codeforge_checks"

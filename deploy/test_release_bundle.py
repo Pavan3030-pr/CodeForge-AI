@@ -198,6 +198,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(bundle.allowed("backend/scripts/replay_universal.py"))
         self.assertTrue(bundle.allowed("backend/scripts/curate_dataset.py"))
         self.assertFalse(bundle.allowed("backend/scripts/private.json"))
+        self.assertTrue(bundle.allowed("backend/sandbox/runner.py"))
+        self.assertTrue(bundle.allowed("backend/sandbox/adapters/Dockerfile"))
+        self.assertFalse(bundle.allowed("backend/sandbox/private.json"))
 
     def test_manifest_and_tampering(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -205,6 +208,8 @@ class ReleaseTests(unittest.TestCase):
             files = {name: b"fixture" for name in (
                 "backend/codeforge/api.py", "backend/requirements-harbor.lock",
                 "backend/scripts/replay_universal.py", "backend/scripts/curate_dataset.py",
+                "backend/sandbox/Dockerfile", "backend/sandbox/runner.py",
+                "backend/sandbox/adapters/Dockerfile", "backend/sandbox/adapters/runner.py",
                 "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py", "deploy/artifact_backup.py", "deploy/verify_deployment.py",
                 "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example")}
             files["frontend/dist/index.html"] = b'<div data-prerendered="landing"></div>'

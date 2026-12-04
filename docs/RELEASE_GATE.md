@@ -109,3 +109,9 @@ Replay now rejects incomplete or internally inconsistent accepted task records b
 ## M7 Universal traceability
 
 The independent test response can include a numbered requirement-to-case mapping without an extra provider call. Feature runners report actual individual outcomes (Python unittest IDs, Java method names, compiled C++ and TypeScript case indices). The host checks case inventory and counts, then associates baseline, reference repeats and mutation observations only when every declared requirement and observed test is mapped. The passport binds the trace payload by SHA-256. Baseline passing preservation requirements are reported honestly. Old runner images or omitted/malformed mappings yield unavailable/incomplete trace rather than inferred evidence; existing aggregate acceptance gates are unchanged. This is an advisory model-declared association, not semantic proof, authenticated test output or new acceptance certification. Rebuild all four adapter images from the final release checkout before enabling new trace collection. The inspector exposes the association and original aggregate evidence; full case outcomes are retained in private run evidence.
+
+M7 replay additionally checks the trace passport digest, reconstructs mapped
+requirement summaries from the saved case records, and compares every freshly
+executed case outcome with its recorded outcome. A legacy or unavailable trace
+does not claim per-case replay verification. The deployment archive includes
+the exact sandbox runner sources needed to build the four adapter images.

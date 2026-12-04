@@ -129,3 +129,15 @@ novelty, durable checkpoint recovery, or an official competition package.
 A rejected candidate is not a success; M5_LIVE_INCOMPLETE is intentional.
 No automatic paid fallback, retry, or quota bypass is allowed. A prior
 provider-only zero-cost probe does not satisfy this full-generation gate.
+
+### Universal traceability adapter upgrade
+
+The release manifest includes both approved sandbox Dockerfiles and runner sources.
+Stage the four images from the verified release directory using revision-specific tags
+before activation. Use the same build arguments as CI. While the worker is drained
+and stopped, preserve the previous image IDs/tags for rollback, then retag the four
+successfully built images to the configured local adapter names. Do not replace
+running images or discard rollback images during staging. An old runner without
+per-case observations remains compatible with aggregate validation, but cannot
+produce a mapped trace. Rebuild and verify the images as part of the final
+consolidated host upgrade, not as a separate production deployment.
