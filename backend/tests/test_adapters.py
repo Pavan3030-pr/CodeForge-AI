@@ -76,10 +76,10 @@ FEATURE_FIXTURES = {
     "export function total(a:number,b:number):number { return a+b; }\n",
     "export function total(a:number,b:number):number { return a+b+(b===0?0:b); }\n",
     """const assert=require('node:assert/strict');const {total}=require('../src/total.js');
-module.exports=[()=>assert.equal(total(2,3),8),()=>assert.equal(total(4,2),8),()=>assert.equal(total(1,4),9)];"""),
+module.exports=[()=>assert.equal(total(2,3),8),()=>assert.equal(total(4,2),8),()=>assert.equal(total(5,0),5)];"""),
  "cpp-ctest-v1": ("src/total.cpp","int total(int a,int b){return a+b;}\n",
     "int total(int a,int b){return a+b+(b==0?0:b);}\n",
-    "int total(int,int); bool codeforge_case(int i){return i==0?total(2,3)==8:i==1?total(4,2)==8:total(1,4)==9;}"),
+    "int total(int,int); bool codeforge_case(int i){return i==0?total(2,3)==8:i==1?total(4,2)==8:total(5,0)==5;}"),
  "java-junit-v1": ("src/main/java/Total.java",
     "public class Total { static int add(int a,int b){return a+b;} }\n",
     "public class Total { static int add(int a,int b){return a+b+(b==0?0:b);} }\n",
@@ -88,7 +88,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class CodeForgeFeatureTest {
 @Test void first(){assertEquals(8,Total.add(2,3));}
 @Test void second(){assertEquals(8,Total.add(4,2));}
-@Test void third(){assertEquals(9,Total.add(1,4));}
+@Test void third(){assertEquals(5,Total.add(5,0));}
 }""")
 }
 
@@ -115,6 +115,8 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
             path.parent.mkdir(parents=True,exist_ok=True)
             path.write_text(body)
         return analyze_compiled(root,"a"*40,ident)
+    ids = ["first", "second", "third"] if ident == "java-junit-v1" else ["case-1", "case-2", "case-3"]
+    trace = [{"requirement":1,"tests":ids[:2]}, {"requirement":2,"tests":ids[2:]}]
     test_prompts=[]
     reviews=[]
     class Provider:
@@ -137,7 +139,7 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
                     if len(test_prompts)==1:
                         return {"code":"#include <cstdlib>\nbool codeforge_case(int){std::abort();}"}
                     assert "first test module did not execute any cases" in prompt
-                return {"code":tests}
+                return {"code":tests,"trace":trace}
             if role=="independent test review":
                 assert ident=="cpp-ctest-v1" and reference not in prompt
                 reviews.append(prompt)
@@ -145,7 +147,7 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
                     assert "std::abort()" in prompt
                     return {"code":"#include <cstdlib>\nbool codeforge_case(int){std::abort();}"}
                 assert tests in prompt
-                return {"code":tests}
+                return {"code":tests,"trace":trace}
             if role=="adversarial mutation":
                 assert tests not in prompt
                 assert "WITHIN the specified domain" in prompt and "semantically equivalent" in prompt
@@ -160,6 +162,9 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
     assert result["provenance"]["adapter"]==ident
     assert task["status"]=="accepted", task
     assert task["repeatsPassed"]==3 and task["mutantsKilled"]==3
+    assert task["traceability"]["status"] == "mapped", task["traceability"]
+    assert task["traceability"]["requirements"][0]["baselineFailures"] == 2
+    assert task["traceability"]["requirements"][1]["baselineFailures"] == 0
     if ident=="typescript-node-v1":
         assert len(test_prompts)==2
         assert "require('../src')" in task["testRepair"]["originalTestPatch"]
@@ -169,7 +174,7 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
         assert len(test_prompts)==2
         assert "std::abort()" in task["testRepair"]["originalTestPatch"]
         assert "3 errors" in task["testRepair"]["originalBaseline"]
-        assert "3 assertion failures" in task["testRepair"]["repairedBaseline"]
+        assert "2 assertion failures" in task["testRepair"]["repairedBaseline"]
         assert len(reviews)==len(task["testReviews"])==2
         assert all(not item["changed"] for item in task["testReviews"])
     else:
@@ -185,6 +190,7 @@ def test_compiled_generation_full_independent_validation(tmp_path,ident):
     assert observed["passed"], observed
     assert observed["modelCalls"] == 0 and len(observed["checks"]) == 7
     assert observed["adapter"] == ident
+    assert observed["traceCasesMatched"] is True
     broken=tmp_path/"broken"
     loader(conf,broken,None)
     feature=broken/"codeforge_checks"

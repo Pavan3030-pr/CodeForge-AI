@@ -14,6 +14,7 @@ from codeforge.budget import Budget
 from codeforge.contracts import Changes, UniversalRunConfig
 from codeforge.pipeline import FEATURES, checked_changes, fingerprint, patch_for, workspace
 from codeforge.repository import ingest
+from codeforge.traceability import trace_report
 
 
 def sha(text):
@@ -108,6 +109,23 @@ def replay(evidence, task_id, *, seconds=600, source_loader=ingest, sandbox=None
                    or r.get("passed") is not True for r in repeats)
             or [r["attempt"] for r in repeats] != [1, 2, 3]):
         raise ValueError("Replay repeat inventory mismatch")
+    trace = task.get("traceability")
+    claimed_cases = None
+    if "traceability" in task or "traceabilitySha256" in passport:
+        if (not isinstance(trace, dict) or trace.get("schemaVersion") != 1
+                or trace.get("status") not in ("mapped", "incomplete", "unavailable")
+                or fingerprint(trace) != passport.get("traceabilitySha256")):
+            raise ValueError("Traceability passport mismatch")
+        if trace["status"] == "mapped":
+            try:
+                reconstructed = trace_report(task["requirements"], trace["requirements"],
+                                             trace["baseline"], repeats, mutants)
+                if reconstructed != trace:
+                    raise ValueError("Inconsistent requirement trace")
+                claimed_cases = [trace["baseline"], *trace["reference"],
+                                 *(m["cases"] for m in trace["mutations"])]
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise ValueError("Invalid requirement trace") from exc
     task_digest = hashlib.sha256(json.dumps(task, sort_keys=True, ensure_ascii=False,
                                            allow_nan=False, separators=(",", ":")).encode()).hexdigest()
     budget = Budget(1000, seconds)
@@ -144,8 +162,10 @@ def replay(evidence, task_id, *, seconds=600, source_loader=ingest, sandbox=None
                 passed = (feature.tests == expected and
                           (feature.passed if should_pass else feature.behavioral_failure)
                           and regression.passed and regression.tests == original_count)
-                records.append({"stage": label, "passed": passed,
-                                "feature": feature.detail, "regression": regression.detail})
+                cases_match = None if claimed_cases is None else feature.cases == claimed_cases[len(records)]
+                records.append({"stage": label, "passed": passed and cases_match is not False,
+                                "feature": feature.detail, "regression": regression.detail,
+                                "cases": feature.cases, "traceCasesMatched": cases_match})
             finally:
                 shutil.rmtree(root)
         execute("baseline", {}, False)
@@ -159,6 +179,7 @@ def replay(evidence, task_id, *, seconds=600, source_loader=ingest, sandbox=None
                 "referenceSha256": passport["referenceSha256"], "testSha256": passport["testSha256"],
                 "sourceTaskSha256": task_digest,
                 "originalRegression": original.detail, "checks": records,
+                "traceCasesMatched": None if claimed_cases is None else all(r["traceCasesMatched"] for r in records),
                 "passed": passed, "modelCalls": 0, "scope": "Fresh isolated replay of supplied patches; not authenticity, novelty, live model or competition approval."}
 
 

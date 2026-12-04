@@ -48,3 +48,12 @@ export function recordedRepeats(t:Task){
  if(!Array.isArray(rows)||rows.length>3)return [];
  return rows.filter((r):r is {attempt:number;feature:string;regression:string;passed:boolean}=>obj(r)&&int(r.attempt)&&r.attempt>=1&&r.attempt<=3&&text(r.feature)&&text(r.regression)&&typeof r.passed==="boolean");
 }
+
+// Imported mapping is a reported association, never an authenticated proof.
+export function universalTrace(t:Task){
+ const trace=(t as Task&{traceability?:unknown}).traceability;
+ if(!obj(trace)||trace.status!=="mapped"||!Array.isArray(trace.requirements)||trace.requirements.length!==t.requirements.length)return [];
+ const rows=trace.requirements;
+ return rows.every((r,i)=>obj(r)&&r.requirement===i+1&&Array.isArray(r.tests)&&r.tests.length>0&&r.tests.length<=50&&r.tests.every(str)&&int(r.baselineFailures)&&r.baselineFailures<=r.tests.length&&typeof r.referencePassed==="boolean"&&int(r.mutationsDetected)&&r.mutationsDetected<=t.mutantsTotal)
+ ? rows as {requirement:number;tests:string[];baselineFailures:number;referencePassed:boolean;mutationsDetected:number}[]:[];
+}

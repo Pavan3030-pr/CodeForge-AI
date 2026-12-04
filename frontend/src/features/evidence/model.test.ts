@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {parseEvidence,eligible,gateIssues,families,benchmarkSummary,submission,dataset,recordedRepeats,type Task,type Evidence} from "./model";
+import {parseEvidence,eligible,gateIssues,families,benchmarkSummary,submission,dataset,recordedRepeats,universalTrace,type Task,type Evidence} from "./model";
 const task:Task={id:"t1",title:"Feature",family:"Business rules",difficulty:"medium",requirements:["Reject expired coupon"],referencePatch:"+code",testPatch:"+test",checks:["baseline_feature","reference_feature","regression","repeatability"].map(name=>({name,outcome:"pass",detail:"fixture"})),mutantsKilled:9,mutantsTotal:10,repeatsPassed:3,repeatsTotal:3,status:"accepted"};
 const fixture:Evidence={schemaVersion:1,runId:"r1",repository:"https://github.com/acme/shop",commit:"a".repeat(40),tasks:[task],benchmarks:[{taskId:"t1",model:"model-a",outcome:"pass",durationMs:1000,costUsd:null}]};
 describe("evidence schema",()=>{it("accepts valid records",()=>expect(parseEvidence(fixture)).toEqual(fixture));it("rejects invalid versions",()=>expect(()=>parseEvidence({...fixture,schemaVersion:2})).toThrow());it("rejects malformed task records",()=>expect(()=>parseEvidence({...fixture,tasks:[{}]})).toThrow());it("rejects impossible counts",()=>expect(()=>parseEvidence({...fixture,tasks:[{...task,mutantsKilled:11}]})).toThrow());it("rejects duplicate tasks",()=>expect(()=>parseEvidence({...fixture,tasks:[task,task]})).toThrow());it("rejects orphan benchmark",()=>expect(()=>parseEvidence({...fixture,tasks:[]})).toThrow());});
@@ -22,4 +22,12 @@ describe("dataset and evidence integrity",()=>{
   expect(recordedRepeats(task)).toEqual([]);
   expect(recordedRepeats({...task,repeatEvidence:[row,{attempt:4}]} as Task)).toEqual([row]);
  });
+});
+
+it("shows only bounded reported Universal requirement associations",()=>{
+ const row={requirement:1,tests:["case-1"],baselineFailures:1,referencePassed:true,mutationsDetected:3};
+ const mapped={...task,traceability:{status:"mapped",requirements:[row]}} as Task;
+ expect(universalTrace(mapped)).toEqual([row]);
+ expect(universalTrace(task)).toEqual([]);
+ expect(universalTrace({...mapped,traceability:{status:"mapped",requirements:[{...row,baselineFailures:2}]}} as Task)).toEqual([]);
 });

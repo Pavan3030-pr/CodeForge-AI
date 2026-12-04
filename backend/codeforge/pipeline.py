@@ -11,7 +11,8 @@ from .budget import Budget, BudgetExceeded, RunCancelled
 from .contracts import RunConfig, Spec, Changes, TestSource, Mutations
 from .repository import Source, ingest
 from .sandbox import DockerSandbox, Result
-from pydantic import ValidationError
+from pydantic import ValidationError, Field
+from .traceability import trace_report
 from .provider import Provider, ProviderFailure
 from .recovery import UniversalCheckpoint, encode_checkpoint
 
@@ -21,6 +22,11 @@ FEATURES = {
     "cpp-ctest-v1": ("feature.cpp", "C++17", "a C++ source defining bool codeforge_case(int index), with three independent cases for indexes 0,1,2; return false for every behavioral mismatch; never use assert(), abort(), exit(), or uncaught exceptions; catch expected exception types within the case and return false when the expected exception is absent or differs; include existing public headers or declare public functions; no main"),
     "java-junit-v1": ("CodeForgeFeatureTest.java", "Java JUnit 5", "one default-package public class CodeForgeFeatureTest with exactly three JUnit Jupiter @Test methods; import existing public APIs and use JUnit assertions"),
 }
+
+class UniversalTestSource(TestSource):
+    # Older models/evidence may omit this advisory mapping.
+    trace: list[dict] = Field(default_factory=list, max_length=8)
+
 
 # Only original regression files are included. Generated feature tests are never
 # part of this context, and the byte allowance is independent of repository size.
@@ -238,7 +244,11 @@ class Pipeline:
             return checked_changes(source, Changes.model_validate(self.provider.generate("reference implementation", instruction, budget)))
         ref = generate_reference(reference_prompt)
         # Independent context: no generated reference code or mutations are included.
-        test_prompt = (prompt + "\nWrite independent tests as JSON {code: full test source}. Contract: " + test_contract + ". "
+        test_prompt = (prompt + "\nWrite independent tests as JSON {code: full test source, trace:[{requirement:1,tests:[case IDs]}]}. "
+            "Map each numbered requirement (1-based) to one or more actual cases; include every case. "
+            "Python IDs are test_feature.ClassName.test_method; Java IDs are method names; "
+            "TypeScript and C++ IDs are case-1, case-2, case-3 in execution-index order. "
+            "Do not invent nonexistent cases; map preservation requirements even when the original passes them. Contract: " + test_contract + ". "
             "Import existing public APIs. Assert required behaviors including edge cases. "
             "For approximate floating-point requirements use the specified tolerance and verify finiteness. "
             "For explicit exact or rounded numeric results assert the required value exactly. "
@@ -254,8 +264,12 @@ class Pipeline:
                             + ". Use an exact existing listed path, e.g. require('../src/example.js') only if listed. "
                             "Do not import a directory such as ../src, guess an index module, use .ts imports, "
                             "ESM imports or third-party packages. Export exactly three synchronous functions; no node:test registration.")
+        mapping = []
         def generate_test(instruction):
-            code = TestSource.model_validate(self.provider.generate("independent test", instruction, budget)).code
+            nonlocal mapping
+            proposal = UniversalTestSource.model_validate(self.provider.generate("independent test", instruction, budget))
+            mapping = proposal.trace
+            code = proposal.code
             if not code.endswith("\n"):
                 code += "\n"
             if source.adapter == "python-unittest-v1":
@@ -268,21 +282,24 @@ class Pipeline:
                   "repeatsTotal": 3, "status": "rejected"}
         checks = output["checks"]
         def audit_cpp_test():
+            nonlocal mapping
             # This reviewer sees only the specification, original source and
             # proposed independent tests, before any reference execution.
             # The original proposal is retained for audit; no oracle outputs
             # or mutant outcomes are used to modify the tests.
             proposal = output["testPatch"]
             try:
-                reviewed = TestSource.model_validate(self.provider.generate("independent test review",
+                review = UniversalTestSource.model_validate(self.provider.generate("independent test review",
                     test_prompt + "\nPROPOSED TEST SOURCE (untrusted):\n" + test
                     + "\nAudit the test against the written specification. Independently recompute every expected value. "
                     "For deterministic behavior, identical calls must not require different results. "
                     "For integer division truncate toward zero before subsequent operations when specified. "
                     "Correct contradictory or miscalculated assertions; preserve every valid requirement, input case, "
                     "and edge case. Do not weaken assertions, skip cases, invent requirements, or hardcode reference behavior. "
-                    "Use exactly the specified three-case runner contract. Return JSON {code: full reviewed test source}; "
-                    "if no corrections are needed, return the original test source unchanged.", budget)).code
+                    "Use exactly the specified three-case runner contract. Return JSON {code: full reviewed test source, trace: updated requirement mapping}; "
+                    "if no corrections are needed, return the original test source unchanged.", budget))
+                reviewed = review.code
+                mapping = review.trace
             except ProviderFailure as exc:
                 checks.append({"name": "test_consistency_review", "outcome": "error", "detail": safe_provider_category(exc)})
                 return None
@@ -347,7 +364,7 @@ class Pipeline:
                 pass_feature = feature.passed and feature.tests == baseline.tests and feature.tests >= 2
                 pass_regression = regression.passed and regression.tests == original.tests
                 records.append({"attempt": n + 1, "feature": feature.detail, "regression": regression.detail,
-                                "passed": pass_feature and pass_regression})
+                                "passed": pass_feature and pass_regression, "cases": feature.cases})
                 feature_ok = feature_ok and pass_feature
                 regression_ok = regression_ok and pass_regression
                 if pass_feature and pass_regression:
@@ -424,7 +441,7 @@ class Pipeline:
                 killed = feature.behavioral_failure and feature.tests == baseline.tests and regression_passed
                 records.append({"sha256": sig, "patch": patch_for(source.root, variant), "killed": killed,
                                 "feature": feature.detail, "regression": regression.detail,
-                                "regressionPassed": regression_passed})
+                                "regressionPassed": regression_passed, "cases": feature.cases})
             output["mutationEvidence"] = records
             output["mutantsTotal"] = len(records)
             output["mutantsKilled"] = sum(r["killed"] for r in records)
@@ -443,6 +460,9 @@ class Pipeline:
         passed = output["mutantsTotal"] >= 3 and output["mutantsKilled"] / output["mutantsTotal"] >= .9
         checks.append(evidence_check("mutation_detection", passed, f"{output['mutantsKilled']}/{output['mutantsTotal']} distinct variants detected"))
         output["status"] = "accepted" if passed else "rejected"
+        output["traceability"] = trace_report(spec.requirements, mapping, baseline.cases,
+                                              repeat_records, output["mutationEvidence"])
+        output["passport"]["traceabilitySha256"] = fingerprint(output["traceability"])
         # Kept only in memory for the isolated solver; never passed into the model prompt.
         output["_test_source"] = test
         return output

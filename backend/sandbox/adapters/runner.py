@@ -88,18 +88,19 @@ def feature_typescript(work):
     script = """const assert=require('node:assert/strict');
 const tests=require('./tests/feature.cjs');
 if(!Array.isArray(tests)||tests.length!==3||tests.some(t=>typeof t!=='function'))process.exit(2);
-let failures=0,errors=0;
-for(const test of tests){try{const value=test();if(value!==undefined)errors++;}
-catch(e){if(e instanceof assert.AssertionError)failures++;else errors++;}}
-process.stdout.write('\\nCF_FEATURE '+JSON.stringify([3,failures,errors,0])+'\\n');"""
+let failures=0,errors=0;const cases={};
+for(const [i,test] of tests.entries()){let outcome='pass';try{const value=test();if(value!==undefined){errors++;outcome='error';}}
+catch(e){if(e instanceof assert.AssertionError){failures++;outcome='fail';}else{errors++;outcome='error';}}cases['case-'+(i+1)]=outcome;}
+process.stdout.write('\\nCF_FEATURE '+JSON.stringify([3,failures,errors,0,cases])+'\\n');"""
     result = run(["node", "-e", script], work, capture=True)
     lines = [line[11:] for line in result.stdout.decode("utf-8").splitlines()
              if line.startswith("CF_FEATURE ")]
     if result.returncode or len(lines) != 1:
         raise RuntimeError("Invalid feature execution")
     counts = json.loads(lines[0])
-    if (not isinstance(counts, list) or len(counts) != 4 or counts[0] != 3
-            or any(type(n) is not int or n < 0 for n in counts) or sum(counts[1:]) > 3):
+    if (not isinstance(counts, list) or len(counts) != 5 or counts[0] != 3
+            or any(type(n) is not int or n < 0 for n in counts[:4]) or sum(counts[1:4]) > 3
+            or not isinstance(counts[4], dict)):
         raise RuntimeError("Invalid feature counts")
     return tuple(counts)
 
@@ -119,7 +120,9 @@ int main(int argc,char** argv){
     checked(["g++", "-std=c++17", "-I" + str(ROOT / "src"), *sources,
              str(ROOT / "codeforge_checks/feature.cpp"), str(driver), "-o", str(binary)])
     codes = [run([str(binary), str(i)], work).returncode for i in range(3)]
-    return 3, codes.count(1), sum(code not in (0, 1) for code in codes), 0
+    return 3, codes.count(1), sum(code not in (0, 1) for code in codes), 0, {
+        "case-" + str(i+1): {0: "pass", 1: "fail"}.get(code, "error")
+        for i, code in enumerate(codes)}
 
 def feature_java(work):
     classes = work / "classes"
@@ -136,38 +139,46 @@ def feature_java(work):
     if len(cases) != 3:
         raise RuntimeError("Exactly three feature cases required")
     failures = errors = skipped = 0
+    outcomes = {}
     for case in cases:
         failure = case.find("failure")
+        outcome = "pass"
         if case.find("skipped") is not None:
             skipped += 1
+            outcome = "skip"
         elif case.find("error") is not None:
             errors += 1
+            outcome = "error"
         elif failure is not None:
             if failure.get("type") in {"org.opentest4j.AssertionFailedError", "java.lang.AssertionError",
                                        "org.opentest4j.MultipleFailuresError"}:
                 failures += 1
+                outcome = "fail"
             else:
                 errors += 1
+                outcome = "error"
+        outcomes[case.get("name", "").split("(")[0]] = outcome
     if result.returncode and not failures and not errors:
         errors = 1
-    return len(cases), failures, errors, skipped
+    return len(cases), failures, errors, skipped, outcomes
 
 def main():
     total = failures = errors = skipped = 0
+    cases = {}
     try:
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             adapter = os.environ["CODEFORGE_ADAPTER"]
             if sys.argv[1:] == ["tests"]:
                 total, errors, skipped = {"typescript": typescript, "cpp": cpp, "java": java}[adapter](Path(tmp))
             elif sys.argv[1:] == ["codeforge_checks"]:
-                total, failures, errors, skipped = {"typescript": feature_typescript,
+                total, failures, errors, skipped, cases = {"typescript": feature_typescript,
                     "cpp": feature_cpp, "java": feature_java}[adapter](Path(tmp))
             else:
                 raise RuntimeError("Invalid execution directory")
     except (OSError, ValueError, KeyError, RuntimeError, ET.ParseError, subprocess.SubprocessError):
         errors = 1
     print("CODEFORGE_RESULT " + json.dumps({"tests": total, "failures": failures, "errors": errors,
-          "skipped": skipped, "expectedFailures": 0, "unexpectedSuccesses": 0}), flush=True)
+          "skipped": skipped, "expectedFailures": 0, "unexpectedSuccesses": 0, "cases": cases}), flush=True)
     return (1 if failures else 0) if total > 0 and errors == 0 and skipped == 0 else 2
 
 if __name__ == "__main__":

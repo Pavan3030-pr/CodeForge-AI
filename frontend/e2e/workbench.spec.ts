@@ -403,3 +403,19 @@ test("locked static icons render from the same-origin asset",async({page})=>{
  expect(await response.text()).toContain('<symbol id="ArrowRight"');
  await expect.poll(()=>use.evaluate(el=>(el as SVGGraphicsElement).getBBox().width)).toBeGreaterThan(0);
 });
+
+test("Universal trace displays observed associations and does not invent missing mappings",async({page})=>{
+ const mapped={...task,traceability:{status:"mapped",requirements:[{requirement:1,tests:["case-1"],baselineFailures:1,referencePassed:true,mutationsDetected:9}]}};
+ await page.goto("/#/validation");
+ await page.getByLabel("Import evidence JSON").setInputFiles({name:"trace.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({...fixture,tasks:[mapped,fixture.tasks[1]]}))});
+ await expect(page.getByRole("heading",{name:"Task validation matrix"})).toBeVisible();
+ await page.evaluate(()=>{location.hash="#/inspector"});
+ await page.getByRole("button",{name:/Coupon validation/}).click();
+ await expect(page.getByRole("heading",{name:"Universal requirement trace"})).toBeVisible();
+ await expect(page.getByText("R1 · case-1",{exact:true})).toBeVisible();
+ await expect(page.getByText(/Baseline failures: 1.*Variants detected: 9\/10/)).toBeVisible();
+ await auditNewView(page);
+ await page.getByRole("button",{name:/Weak tests/}).click();
+ await expect(page.getByText("Universal mapping unavailable or incomplete. No association is inferred.")).toBeVisible();
+ await expect(page.getByRole("heading",{name:"Universal requirement trace"})).toHaveCount(0);
+});

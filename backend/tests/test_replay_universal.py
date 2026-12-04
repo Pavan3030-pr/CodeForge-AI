@@ -111,3 +111,43 @@ def test_replay_rejects_mutant_without_regression_claim(tmp_path):
     e["tasks"][0]["mutationEvidence"][0]["regressionPassed"] = False
     with pytest.raises(ValueError):
         replay(e, "task-001", source_loader=load_source, sandbox=Sandbox())
+
+def test_trace_passport_rejects_tampering(tmp_path):
+    e = evidence_fixture(tmp_path)
+    t = e["tasks"][0]
+    t["traceability"] = {"schemaVersion": 1, "status": "unavailable"}
+    t["passport"]["traceabilitySha256"] = "0" * 64
+    def forbidden(*args):
+        pytest.fail("Tampered trace reached execution")
+    with pytest.raises(ValueError, match="Traceability passport"):
+        replay(e, "task-001", source_loader=forbidden, sandbox=Sandbox())
+
+
+@pytest.mark.parametrize("match", [True, False])
+def test_mapped_trace_compares_actual_case_outcomes(tmp_path, match):
+    from codeforge.traceability import trace_report
+    e = evidence_fixture(tmp_path)
+    t = e["tasks"][0]
+    t["requirements"] = ["Apply discount", "Reject invalid discounts"]
+    baseline = {"case-1": "fail", "case-2": "pass", "case-3": "pass"}
+    reference = {k: "pass" for k in baseline}
+    for r in t["repeatEvidence"]:
+        r["cases"] = reference
+    for m in t["mutationEvidence"]:
+        m["cases"] = baseline
+    t["traceability"] = trace_report(t["requirements"], [
+        {"requirement": 1, "tests": ["case-1"]},
+        {"requirement": 2, "tests": ["case-2", "case-3"]}],
+        baseline, t["repeatEvidence"], t["mutationEvidence"])
+    t["passport"]["traceabilitySha256"] = fingerprint(t["traceability"])
+    class CaseSandbox(Sandbox):
+        def run(self, root, directory, budget):
+            if directory == "tests":
+                return Result(tests=1, exit_code=0)
+            if root.name.startswith("reference"):
+                return Result(tests=3, exit_code=0, cases=reference)
+            observed = baseline if match else {"case-1": "pass", "case-2": "fail", "case-3": "pass"}
+            return Result(tests=3, failures=1, exit_code=1, cases=observed)
+    report = replay(e, "task-001", source_loader=load_source, sandbox=CaseSandbox())
+    assert report["passed"] is match
+    assert report["traceCasesMatched"] is match

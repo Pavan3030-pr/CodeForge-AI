@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ("README.md", "backend/codeforge", "backend/pyproject.toml",
            "backend/requirements-harbor.lock", "backend/scripts/backup_database.py",
            "backend/scripts/replay_universal.py", "backend/scripts/curate_dataset.py",
+           "backend/sandbox/Dockerfile", "backend/sandbox/runner.py",
+           "backend/sandbox/adapters/Dockerfile", "backend/sandbox/adapters/runner.py",
            "deploy/README.md", "deploy/backend.env.example", "deploy/start_backend.py",
            "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example",
            "deploy/host_preflight.py", "deploy/release_bundle.py", "deploy/purge_run.py", "deploy/secure_backup.py", "deploy/artifact_backup.py", "deploy/verify_deployment.py")
@@ -55,6 +57,8 @@ def verify(archive):
             raise ValueError("Archive manifest mismatch")
         required = {"backend/codeforge/api.py", "backend/requirements-harbor.lock",
                     "backend/scripts/replay_universal.py", "backend/scripts/curate_dataset.py",
+                    "backend/sandbox/Dockerfile", "backend/sandbox/runner.py",
+                    "backend/sandbox/adapters/Dockerfile", "backend/sandbox/adapters/runner.py",
                     "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py",
                     "deploy/artifact_backup.py", "deploy/verify_deployment.py",
                     "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example",
