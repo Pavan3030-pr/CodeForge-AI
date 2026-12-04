@@ -211,7 +211,7 @@ class ReleaseTests(unittest.TestCase):
                 "backend/sandbox/Dockerfile", "backend/sandbox/runner.py",
                 "backend/sandbox/adapters/Dockerfile", "backend/sandbox/adapters/runner.py",
                 "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py", "deploy/artifact_backup.py", "deploy/verify_deployment.py",
-                "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example")}
+                "deploy/systemd/codeforge.service", "deploy/monitor.py", "deploy/restore_drill.py", "deploy/systemd/codeforge-monitor.service", "deploy/systemd/codeforge-monitor.timer", "deploy/nginx/codeforge.conf.example")}
             files["frontend/dist/index.html"] = b'<div data-prerendered="landing"></div>'
             m = {"schema": 1, "commit": "a"*40,
                  "files": {n: hashlib.sha256(v).hexdigest() for n, v in files.items()}}

@@ -17,7 +17,7 @@ SOURCES = ("README.md", "backend/codeforge", "backend/pyproject.toml",
            "backend/sandbox/Dockerfile", "backend/sandbox/runner.py",
            "backend/sandbox/adapters/Dockerfile", "backend/sandbox/adapters/runner.py",
            "deploy/README.md", "deploy/backend.env.example", "deploy/start_backend.py",
-           "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example",
+           "deploy/systemd/codeforge.service", "deploy/monitor.py", "deploy/restore_drill.py", "deploy/systemd/codeforge-monitor.service", "deploy/systemd/codeforge-monitor.timer", "deploy/nginx/codeforge.conf.example",
            "deploy/host_preflight.py", "deploy/release_bundle.py", "deploy/purge_run.py", "deploy/secure_backup.py", "deploy/artifact_backup.py", "deploy/verify_deployment.py")
 MANIFEST = "release-manifest.json"
 MAX_BYTES = 100 * 1024 * 1024
@@ -61,7 +61,7 @@ def verify(archive):
                     "backend/sandbox/adapters/Dockerfile", "backend/sandbox/adapters/runner.py",
                     "deploy/start_backend.py", "deploy/host_preflight.py", "deploy/purge_run.py", "deploy/secure_backup.py",
                     "deploy/artifact_backup.py", "deploy/verify_deployment.py",
-                    "deploy/systemd/codeforge.service", "deploy/nginx/codeforge.conf.example",
+                    "deploy/systemd/codeforge.service", "deploy/monitor.py", "deploy/restore_drill.py", "deploy/systemd/codeforge-monitor.service", "deploy/systemd/codeforge-monitor.timer", "deploy/nginx/codeforge.conf.example",
                     "frontend/dist/index.html"}
         if not required <= set(files):
             raise ValueError("Required deployment files missing")

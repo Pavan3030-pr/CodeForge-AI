@@ -1,0 +1,20 @@
+[Unit]
+Description=CodeForge private operational monitor
+After=codeforge.service nginx.service docker.service
+
+[Service]
+Type=oneshot
+User=codeforge
+Group=codeforge
+Environment=HOME=/var/lib/codeforge
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+ExecStart=/opt/codeforge/current/backend/.venv/bin/python /opt/codeforge/current/deploy/monitor.py
+TimeoutStartSec=45
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/codeforge/monitor
+StandardOutput=journal
+StandardError=journal

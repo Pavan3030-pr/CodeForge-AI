@@ -38,7 +38,9 @@ jobs:
           CODEFORGE_REQUIRE_BUILD: '1'
 
       - name: Test release and host preflight
-        run: python deploy/test_release_bundle.py
+        run: |
+          python deploy/test_release_bundle.py
+          python deploy/test_monitor.py
       - name: Assemble and verify deployment bundle
         run: |
           python deploy/release_bundle.py build "release/codeforge-${GITHUB_SHA}.zip"
