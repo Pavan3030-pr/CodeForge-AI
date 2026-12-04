@@ -161,6 +161,10 @@ def benchmark(evidence, task_ids, providers, out, *, repetitions=3, tokens=30000
               "base_commit": config.ref, "adapter": config.adapter,
               "source_evidence_sha256": fingerprint(evidence),
               "task_hashes": {t["id"]: fingerprint(t) for t, _ in selected},
+              "task_bindings": {t["id"]: {k: t["passport"][k] for k in
+                                ("referenceSha256", "testSha256")} for t, _ in selected},
+              "task_specs": {t["id"]: [spec.title, spec.family, spec.difficulty, spec.requirements]
+                             for t, spec in selected},
               "tasks": list(task_ids), "models": order,
               "model_identities": {m: providers[m].model for m in order},
               "budget_per_attempt": {"tokens": tokens, "seconds": seconds},
