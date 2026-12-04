@@ -306,3 +306,28 @@ def test_optional_operator_token_protects_all_routes(tmp_path,monkeypatch):
         assert client.post("/api/v1/runs",json={},headers=headers).status_code==422
         assert client.get("/api/v1/health",headers={**headers,"Origin":"https://untrusted.example"}).status_code==403
         assert client.get("http://untrusted.example/api/v1/health",headers=headers).status_code==400
+
+
+@pytest.mark.parametrize("content,finish,expected",[
+    ('{"patch":"valid"}',"stop","object"),
+    ('```json\n{"patch":"valid"}\n```',"stop","object"),
+    ('```\n{"patch":"valid"}\n```',"stop","object"),
+    ('{"patch":"valid"}',"length","truncated"),
+    (None,"stop","empty_content"),
+    ("  ","stop","empty_content"),
+    ('{"patch":',"stop","invalid_json"),
+    ('preface {"patch":"valid"}',"stop","invalid_json"),
+    ("[]","stop","non_object"),
+])
+def test_reference_response_diagnostics(monkeypatch,client_provider,content,finish,expected):
+    opener=install_response(monkeypatch,{"usage":{"total_tokens":100,"cost":0},"choices":[{"finish_reason":finish,"message":{"content":content}}]})
+    budget=Budget(20000,60)
+    if expected=="object":
+        assert client_provider.generate("reference developer","prompt",budget)=={"patch":"valid"}
+    else:
+        with pytest.raises(provider.ProviderFailure,match="provider_invalid_response"):
+            client_provider.generate("reference developer","prompt",budget)
+    row=client_provider.usage[0]
+    assert row["response_status"]==expected and row["output_limit"]==8192
+    assert budget.used_tokens==100 and row["cost_usd"]==0
+    assert json.loads(opener.open.call_args.args[0].data)["max_tokens"]==8192

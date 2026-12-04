@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 from urllib.error import HTTPError, URLError
 from typing import Protocol
@@ -49,7 +50,7 @@ class ChatProvider:
             raise ProviderFailure(self.blocked)
         # A conservative input allowance; actual reported usage is mandatory.
         estimate = len(prompt.encode("utf-8")) + 300
-        limit = min(4096, budget.remaining_tokens - estimate)
+        limit = min(8192 if role == "reference developer" else 4096, budget.remaining_tokens - estimate)
         if limit < 256:
             raise PreflightBudgetExceeded("Insufficient remaining model budget")
         body = {"model": self.model, "messages": [
@@ -93,7 +94,22 @@ class ChatProvider:
                 budget.charge(total)
                 raise ProviderFailure(self.blocked)
             budget.charge(total)
-            value = json.loads(payload["choices"][0]["message"]["content"])
+            record["response_status"] = "invalid_message"
+            record["output_limit"] = limit
+            choice = payload["choices"][0]
+            # Keep only bounded diagnostic metadata, never raw responses.
+            if choice.get("finish_reason") == "length":
+                record["response_status"] = "truncated"
+                raise ProviderFailure("provider_invalid_response")
+            content = choice["message"]["content"]
+            if not isinstance(content, str) or not content.strip():
+                record["response_status"] = "empty_content"
+                raise ProviderFailure("provider_invalid_response")
+            # A complete optional Markdown fence is transport formatting only.
+            fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content.strip(), re.DOTALL | re.IGNORECASE)
+            record["response_status"] = "invalid_json"
+            value = json.loads(fenced.group(1) if fenced else content)
+            record["response_status"] = "object" if isinstance(value, dict) else "non_object"
         except (BudgetExceeded, RunCancelled, ProviderFailure):
             raise
         except HTTPError as exc:
