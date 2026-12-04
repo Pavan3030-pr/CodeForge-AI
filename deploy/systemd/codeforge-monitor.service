@@ -16,5 +16,13 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/codeforge/monitor
+# SQLite read-only WAL connections may create or update auxiliary files.
+# Keep the main database and existing evidence/backup trees read-only.
+# Optional paths allow initial deployment before those files exist.
+ReadWritePaths=/var/lib/codeforge
+ReadOnlyPaths=-/var/lib/codeforge/runs.sqlite3
+ReadOnlyPaths=-/var/lib/codeforge/competition-runs
+ReadOnlyPaths=-/var/lib/codeforge/backups
+ReadOnlyPaths=-/var/lib/codeforge/.codeforge-worker.lock
 StandardOutput=journal
 StandardError=journal
