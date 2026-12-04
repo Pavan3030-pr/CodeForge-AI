@@ -22,6 +22,70 @@ import os
 
 
 class ReleaseTests(unittest.TestCase):
+
+    def test_runtime_listener_audit_fails_closed(self):
+        valid = "LISTEN 0 128 127.0.0.1:8000 0.0.0.0:*\nLISTEN 0 511 0.0.0.0:443 0.0.0.0:*"
+        self.assertEqual(host.listener_checks(valid), {"loopbackApiOnly": True, "noDockerTcpListener": True})
+        for address in ("0.0.0.0", "*", "[::]", "[::1]", "10.0.0.1"):
+            self.assertFalse(host.listener_checks(valid + "\nLISTEN 0 128 " + address + ":8000 0.0.0.0:*")["loopbackApiOnly"])
+        for port in (2375, 2376):
+            self.assertFalse(host.listener_checks(valid + f"\nLISTEN 0 128 *:{port} *:*")["noDockerTcpListener"])
+        for invalid in (None, "unexpected output", "LISTEN 0 128 *:bad *:*", "LISTEN 0 128 *:99999 *:*"):
+            self.assertFalse(any(host.listener_checks(invalid).values()))
+        self.assertFalse(host.listener_checks("")["loopbackApiOnly"])
+
+    def test_runtime_unit_audit_and_unprivileged_failure(self):
+        valid = "\n".join(f"{k}={v}" for k, v in host.RUNTIME_PROPERTIES.items())
+        self.assertTrue(host.unit_checks(valid))
+        for invalid in (None, "", valid.replace("strict", "no"), valid + "\nUser=root", valid + "\nExtra=yes"):
+            self.assertFalse(host.unit_checks(invalid))
+        with patch.object(host.os, "geteuid", return_value=1000), patch.object(host, "audit_output") as command:
+            self.assertFalse(host.runtime_security()["runtimeSecurityPassed"])
+            command.assert_not_called()
+
+    def test_runtime_credential_file_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "secret"
+            path.write_text("must never be read")
+            path.chmod(0o600)
+            # Tests run on non-root runners: simulate only the ownership fields.
+            real = path.lstat()
+            from types import SimpleNamespace
+            fake = SimpleNamespace(st_mode=real.st_mode, st_uid=0, st_gid=42, st_nlink=1)
+            with patch.object(Path, "lstat", return_value=fake):
+                self.assertTrue(host.root_file(path, {0o600}))
+                self.assertFalse(host.root_file(path, {0o640}))
+                self.assertFalse(host.root_file(path, {0o600}, 99))
+                fake.st_nlink = 2
+                self.assertFalse(host.root_file(path, {0o600}))
+                fake.st_nlink = 1
+                fake.st_uid = 1000
+                self.assertFalse(host.root_file(path, {0o600}))
+            link = Path(tmp) / "link"
+            link.symlink_to(path)
+            self.assertFalse(host.root_file(link, {0o600}))
+
+    def test_runtime_security_aggregates_checks_without_output(self):
+        from types import SimpleNamespace
+        unit = "\n".join(f"{k}={v}" for k, v in host.RUNTIME_PROPERTIES.items())
+        listeners = "LISTEN 0 128 127.0.0.1:8000 0.0.0.0:*"
+        with patch.object(host.platform, "system", return_value="Linux"), \
+             patch.object(host.os, "geteuid", return_value=0), \
+             patch.object(host, "root_directory", return_value=True), \
+             patch.object(host, "root_file", return_value=True) as file_check, \
+             patch.object(host.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=42)), \
+             patch.object(host, "audit_output", side_effect=[listeners, unit]) as output:
+            report = host.runtime_security()
+            self.assertTrue(report["runtimeSecurityPassed"])
+            self.assertEqual(file_check.call_count, 3)
+            self.assertEqual(output.call_count, 2)
+            self.assertNotIn(listeners, json.dumps(report))
+            self.assertNotIn(unit, json.dumps(report))
+        with patch.object(host.subprocess, "run", side_effect=subprocess.TimeoutExpired("ss", 5)):
+            self.assertIsNone(host.audit_output(["ss", "-H", "-ltn"]))
+        with patch.object(host.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="secret")):
+            self.assertIsNone(host.audit_output(["ss"]))
+
     def test_offline_purge_is_explicit_and_scoped(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)

@@ -1,6 +1,7 @@
 """Read-only local host preflight. Run as the CodeForge service account."""
 import argparse
 import importlib.metadata
+import grp
 import json
 import os
 from pathlib import Path
@@ -114,12 +115,123 @@ def inspect(state):
             "scope": "host prerequisites only; ARM image compatibility and actual Harbor trials not verified"}
 
 
+
+# M12: an explicitly privileged, read-only deployed-host audit. Do not inspect
+# Environment, command lines, nginx -T, or file contents (they may hold secrets).
+RUNTIME_PROPERTIES = {
+    "ActiveState": "active", "User": "codeforge", "Group": "codeforge",
+    "NoNewPrivileges": "yes", "ProtectSystem": "strict", "ProtectHome": "yes",
+    "UMask": "0077",
+}
+
+
+def root_file(path, modes, gid=None):
+    try:
+        info = path.lstat()
+        return (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
+                info.st_nlink == 1 and stat.S_IMODE(info.st_mode) in modes and
+                (gid is None or info.st_gid == gid))
+    except OSError:
+        return False
+
+
+def root_directory(path):
+    try:
+        info = path.lstat()
+        return (stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and
+                not stat.S_IMODE(info.st_mode) & 0o022)
+    except OSError:
+        return False
+
+
+def audit_output(args):
+    try:
+        result = subprocess.run(args, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                                          "LC_ALL": "C"},
+                                capture_output=True, text=True, timeout=5)
+        return result.stdout if result.returncode == 0 and len(result.stdout) <= 256 * 1024 else None
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return None
+
+
+def listener_checks(output):
+    failed = {"loopbackApiOnly": False, "noDockerTcpListener": False}
+    if output is None:
+        return failed
+    api = []
+    docker = False
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) < 5 or fields[0] != "LISTEN":
+            return failed
+        host, sep, port = fields[3].rpartition(":")
+        if not sep or not host or not port.isascii() or not port.isdigit():
+            return failed
+        number = int(port)
+        if not 1 <= number <= 65535:
+            return failed
+        if number == 8000:
+            api.append(host)
+        if number in (2375, 2376):
+            docker = True
+    return {"loopbackApiOnly": bool(api) and all(addr == "127.0.0.1" for addr in api),
+            "noDockerTcpListener": not docker}
+
+
+def unit_checks(output):
+    if output is None:
+        return False
+    values = {}
+    for line in output.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or key in values or key not in RUNTIME_PROPERTIES:
+            return False
+        values[key] = value
+    return values == RUNTIME_PROPERTIES
+
+
+def runtime_security(config=Path("/etc/codeforge"), nginx_group="www-data"):
+    # Fail closed without root: an unprivileged process cannot attest these
+    # root-owned files. Only fixed booleans are emitted, never command output.
+    names = ("rootAudit", "privateConfigDirectory", "backendEnvironmentPrivate",
+             "backendAuthorizationPrivate", "gatewayPasswordFilePrivate",
+             "loopbackApiOnly", "noDockerTcpListener", "effectiveServiceHardening")
+    checks = dict.fromkeys(names, False)
+    if platform.system() == "Linux" and os.geteuid() == 0:
+        checks["rootAudit"] = True
+        checks["privateConfigDirectory"] = root_directory(config)
+        if checks["privateConfigDirectory"]:
+            checks["backendEnvironmentPrivate"] = root_file(config / "backend.env", {0o600})
+            checks["backendAuthorizationPrivate"] = root_file(config / "backend-authorization.conf", {0o600})
+            try:
+                gid = grp.getgrnam(nginx_group).gr_gid
+            except KeyError:
+                gid = None
+            checks["gatewayPasswordFilePrivate"] = gid is not None and root_file(
+                config / "operators.htpasswd", {0o640}, gid)
+        checks.update(listener_checks(audit_output(["ss", "-H", "-ltn"])))
+        properties = ["--property=" + name for name in RUNTIME_PROPERTIES]
+        checks["effectiveServiceHardening"] = unit_checks(audit_output(
+            ["systemctl", "show", "codeforge.service", *properties]))
+    return {"runtimeSecurityPassed": all(checks.values()), "checks": checks,
+            "externalChecks": {name: "not_verified" for name in (
+                "diskEncryption", "firewallIngress", "publicTls", "dockerHostIsolation",
+                "offHostBackupRetention", "externalPenetrationTest")},
+            "scope": "local deployed-host controls only; no credentials read or inference performed"}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path, default=Path("/var/lib/codeforge"))
     parser.add_argument("--require-provider", action="store_true")
     parser.add_argument("--require-security", action="store_true",help="Require local private-state and backup-tool checks; external controls remain unverified")
+    parser.add_argument("--runtime-security-only", action="store_true", help="Read-only root audit of the active service, listeners and credential file metadata")
+    parser.add_argument("--nginx-group", default="www-data", help="Expected gateway password-file group for the runtime audit")
     args = parser.parse_args()
+    if args.runtime_security_only:
+        report = runtime_security(nginx_group=args.nginx_group)
+        print(json.dumps(report, indent=2))
+        raise SystemExit(0 if report["runtimeSecurityPassed"] else 1)
     report = inspect(args.state)
     print(json.dumps(report, indent=2))
     raise SystemExit(0 if report["hostReady"] and (report["providerConfigured"] or not args.require_provider) and (report["security"]["localChecksPassed"] or not args.require_security) else 1)

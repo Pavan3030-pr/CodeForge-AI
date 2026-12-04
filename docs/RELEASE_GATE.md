@@ -125,3 +125,7 @@ Universal benchmark reports now import through the existing Benchmark Studio. Lo
 ## M11 operations acceptance
 
 Gateway CI now tests bounded private health history, degradation/recovery transitions, stale recent runs, resource thresholds, unsafe history rejection and actual age-encrypted paired restore drills. The production archive includes the monitor, timer and restore verifier. Operational readiness on Azure remains unverified until activation, timer execution, backup recovery and alert delivery have been checked on the host. No provider calls are required.
+
+## M12 — security acceptance hardening
+
+The packaged host preflight supports a separate root-only, credential-free runtime security audit of secret-file ownership/modes, effective systemd restrictions and local listener exposure. Regression tests cover wildcard/IPv6 API binds, conventional Docker TCP ports, malformed probe output, unsafe file metadata and unprivileged execution. This audit is intentionally separate from the ordinary service-account preflight. Azure execution, network security controls, encryption, actual TLS, independent security review and live evidence remain separate acceptance gates. See deploy/README.md for the command and scope.
