@@ -38,3 +38,67 @@ def test_citations():
             resolve_citations({'citation_ids': bad}, inv)
     with pytest.raises(ValueError, match='Conflicting'):
         resolve_citations({'citation_ids': ['E1'], 'citations': []}, inv)
+
+
+from codeforge.competition.generation_protocol import patch_from_response, test_response as unpack_test_response
+
+
+def test_exact_source_edits(tmp_path):
+    p = tmp_path / "src/click/a.py"
+    p.parent.mkdir(parents=True)
+    p.write_text("a = 1\nb = 2\n")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    edit = {"path":"src/click/a.py","old":"a = 1","new":"a = 3"}
+    diff = patch_from_response(tmp_path,{"edits":[edit,{"path":edit["path"],"old":"b = 2","new":"b = 4"}]})
+    patch = tmp_path / "change.patch"
+    patch.write_text(diff)
+    subprocess.run(["git","apply","--check",str(patch)],cwd=tmp_path,check=True)
+    subprocess.run(["git","apply",str(patch)],cwd=tmp_path,check=True)
+    assert p.read_text() == "a = 3\nb = 4\n"
+    assert patch_from_response(tmp_path,{"patch":"legacy"}) == "legacy"
+    edit = {**edit,"old":"a = 3","new":"a = 1"}
+    for response in (
+        {"edits":[edit],"patch":"both"},
+        {"edits":[]}, {"edits":"bad"}, {"edits":[None]}, {"edits":[{}]},
+        {"edits":[{**edit,"new":1}]}, {"edits":[{**edit,"path":"../a.py"}]},
+        {"edits":[{**edit,"path":"src/click/../a.py"}]},
+        {"edits":[{**edit,"path":"src/click/missing.py"}]},
+        {"edits":[{**edit,"old":""}]}, {"edits":[{**edit,"old":"absent"}]},
+        {"edits":[{**edit,"new":edit["old"]}]},
+        {"edits":[{**edit,"new":"x"*30001}]},
+        {"edits":[edit,{**edit,"old":"a = 1","new":"a = 3"}]},
+    ):
+        with pytest.raises(ValueError):
+            patch_from_response(tmp_path,response)
+    p.write_text("a = 3\na = 3\n")
+    with pytest.raises(ValueError):
+        patch_from_response(tmp_path,{"edits":[edit]})
+    p.write_text("x"*500001)
+    with pytest.raises(ValueError):
+        patch_from_response(tmp_path,{"edits":[edit]})
+    p.unlink()
+    outside=tmp_path.parent/"outside-protocol.py"
+    outside.write_text("a = 3\n")
+    p.symlink_to(outside)
+    with pytest.raises(ValueError):
+        patch_from_response(tmp_path,{"edits":[edit]})
+    p.unlink()
+    many=[]
+    for i in range(5):
+        f=p.with_name(f"file{i}.py")
+        f.write_text("x = 1\n")
+        many.append({"path":f"src/click/{f.name}","old":"x = 1","new":"x = 2"})
+    with pytest.raises(ValueError):
+        patch_from_response(tmp_path,{"edits":many})
+    with pytest.raises(ValueError):
+        patch_from_response(tmp_path,{"edits":many*3})
+
+
+def test_embedded_trace_recovery():
+    code="def test_a():\n    assert False\n"
+    mapping=[{"requirement":1,"tests":["test_a"]}]
+    assert unpack_test_response({"code":code,"trace":mapping})==(code,mapping)
+    assert unpack_test_response({"code":code+"trace = "+repr(mapping)})==(code,mapping)
+    for bad in (None,"x"*25001,"",code,code+"x = []",code+"a = trace = []",code+"obj.trace = []",code+"trace = build()"):
+        with pytest.raises(ValueError):
+            unpack_test_response({"code":bad})

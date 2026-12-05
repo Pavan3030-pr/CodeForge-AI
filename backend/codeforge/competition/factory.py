@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, prepare_clone, run_baseline
 from .packaging import write_task, validate_patch
-from .generation_protocol import recount_patch
+from .generation_protocol import patch_from_response, test_response
 from .harbor import accepted
 from .quality import similarity_profile
 from .intelligence import index, symbols, retrieve, render, upstream_snapshot, review_candidate
@@ -41,15 +41,23 @@ def normalize_difficulty(raw,entry):
             return {**raw,"difficulty":canonical}
     return raw
 
-def reference(provider,budget,context,feedback=""):
-    return recount_patch(provider.generate("reference developer",context+"\nReturn exactly one JSON object with key patch whose value is a complete unified git diff string. Include diff --git, ---/+++ and correct @@ hunk headers and source context. Use minimal changes to existing src/click Python files only; do not copy whole files, omit hunks, or include explanatory prose. "+feedback,budget)["patch"])
+def reference(provider,budget,context,feedback="",root=None):
+    raw=provider.generate("reference developer",context+
+        '\nReturn one JSON object {"edits":[{"path":"src/click/example.py","old":"exact source substring","new":"replacement"}]}. '
+        "Use 1–12 small, unique exact replacements; include indentation. Preserve defaults and every explicit requirement, including exact exception types. "
+        "Never invent source context or copy whole files. No prose. "+feedback,budget)
+    return patch_from_response(root,raw)
 
 def independent_tests(provider,budget,context,requirements,feedback=""):
     raw=provider.generate("independent test writer",context+
-        "\nReturn JSON {code: Python pytest module, trace:[{requirement:1,tests:[\"test_name\"]}]}. "
-        "Write 2–20 top-level test_ functions without parameters or decorators. Map every numbered requirement and every test. "
-        "All tests must fail by assertion on the baseline and pass on the new feature. No filesystem/network/process manipulation, real credentials, or mocks of the target. "+feedback,budget)
-    return raw["code"],validate_trace(raw["code"],requirements,raw["trace"])
+        '\nReturn only JSON with separate keys "code" (pytest source string) and "trace" (array of requirement/test objects). '
+        'Example trace: [{"requirement":1,"tests":["test_name"]}]. '
+        "Prefer 2–8 concise top-level test_ functions without parameters or decorators. Map every numbered requirement and every test. "
+        "All tests must fail by assertion on the baseline and pass on the feature. If a new keyword or method is absent, catch the expected TypeError or AttributeError and explicitly assert False; do not expect absence to raise AssertionError. "
+        "Even compatibility tests must exercise the new opt-in API. No filesystem/network/process manipulation, real credentials, or mocks of the target. "
+        "Aim for fewer than 1500 output tokens. "+feedback,budget)
+    code,mapping=test_response(raw)
+    return code,validate_trace(code,requirements,mapping)
 
 def repair_target(nop,oracle):
     if nop["regression"]["failed"] or oracle["regression"]["failed"]:
@@ -64,14 +72,14 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
     progress=progress or (lambda *args: None)
     progress('reference','running','Generating scoped reference patch')
     try:
-        patch=reference(provider,budget,context)
+        patch=reference(provider,budget,context,root=root)
         validate_patch(root,patch)
     except (BudgetExceeded, RunCancelled, ProviderFailure):
         raise
     except (ValueError,RuntimeError,KeyError,TypeError):
         if not allow_repair:
             raise
-        patch=reference(provider,budget,context,"Previous patch was invalid or out of scope. Generate a valid git diff against the supplied baseline.")
+        patch=reference(provider,budget,context,"Previous output was invalid or out of scope. Use exact unique source anchors from the supplied baseline.",root=root)
         validate_patch(root,patch)
     progress('reference','passed','Reference patch passed scope checks')
     progress('tests','running','Generating independent tests and traceability')
@@ -112,7 +120,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         if target=="reference":
             # Never expose test code, names, assertions, or oracle/reference results to test writer.
             feedback="Repair implementation for requirement numbers "+json.dumps(failed_requirements(trace,oracle))+". Preserve all existing tests; regression failures: "+str(len(oracle["regression"]["failed"]))+"."
-            patch=reference(provider,budget,context,feedback)
+            patch=reference(provider,budget,context,feedback,root=root)
             validate_patch(root,patch)
         elif target=="tests":
             tests,trace=independent_tests(provider,budget,context,spec.requirements,
