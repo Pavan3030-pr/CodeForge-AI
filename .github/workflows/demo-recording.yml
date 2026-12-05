@@ -1,0 +1,78 @@
+name: CodeForge actual browser execution recording
+on:
+  push:
+    paths: ['.github/workflows/demo-recording.yml', 'frontend/playwright.demo.config.ts']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install locked backend
+        working-directory: backend
+        run: python -m pip install --require-hashes --no-deps -r requirements-harbor.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
+      - name: Retrieve genuine Harbor execution artifacts from the successful verified run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: five-fixture-*
+          path: backend/fixture-downloads
+          run-id: 47518142103
+          github-token: ${{ github.token }}
+      - name: Independently reverify five packages and seed actual backend
+        working-directory: backend
+        run: |
+          python scripts/assemble_five_fixture.py
+          python scripts/seed_browser_fixture.py
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Compile actual application and install browser
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Record actual browser interacting with real FastAPI (no mocked API)
+        working-directory: frontend
+        env:
+          CODEFORGE_REAL_API: '1'
+        run: |
+          (cd ../backend && CODEFORGE_DB=browser-fixture/runs.sqlite3 python -m uvicorn codeforge.api:app --host 127.0.0.1 --port 8000) > /tmp/codeforge-demo-api.log 2>&1 &
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8000/api/v1/health && break; sleep 1; done
+          npx playwright test --config playwright.demo.config.ts
+      - name: Convert verified browser capture to MP4
+        if: success()
+        run: |
+          set -euo pipefail
+          mkdir -p demo-output
+          mapfile -t recordings < <(find frontend/test-results -name 'video.webm' -type f)
+          test "${#recordings[@]}" -eq 1
+          ffmpeg -hide_banner -loglevel error -i "${recordings[0]}" -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart demo-output/CodeForge_Actual_Browser_Execution.mp4
+          ffmpeg -hide_banner -v error -i demo-output/CodeForge_Actual_Browser_Execution.mp4 -f null -
+          ffprobe -v error -show_entries format=duration,size:stream=codec_name,width,height -of json demo-output/CodeForge_Actual_Browser_Execution.mp4 > demo-output/video-verification.json
+          cp backend/five-fixture-verified/integration-report.json demo-output/
+          printf '%s\n' 'Actual browser recording of the production frontend with a real local FastAPI instance. Existing independently executed Harbor integration fixture packages are reverified through the API, inspected and exported. The fixture is deterministic, not fresh autonomous generation or live solver benchmarking; not a competition dataset. No model calls, no production deployment changes.' > demo-output/PROVENANCE.txt
+          (cd demo-output && sha256sum *.mp4 > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: actual-browser-execution-mp4
+          path: demo-output/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: demo-recording-diagnostics
+          path: frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 3
