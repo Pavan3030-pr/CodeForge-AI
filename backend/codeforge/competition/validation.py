@@ -2,6 +2,7 @@
 import json
 from .harbor import run_trial, accepted
 from .packaging import write_task
+from .generation_protocol import recount_patch
 from .quality import patch_fingerprint, mutation_gate, mutation_killed
 
 def validate_matrix(task, out, budget, progress=None):
@@ -29,6 +30,7 @@ def validate_strength(root,task,spec,patch,tests,baseline,nop,oracle,variants,ou
     seen={patch_fingerprint(patch)}
     records=[]
     for i,variant in enumerate(variants,1):
+        variant=recount_patch(variant)
         fingerprint=patch_fingerprint(variant)
         if fingerprint in seen:
             raise ValueError("Duplicate adversarial variant")

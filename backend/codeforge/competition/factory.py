@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, prepare_clone, run_baseline
 from .packaging import write_task, validate_patch
+from .generation_protocol import recount_patch
 from .harbor import accepted
 from .quality import similarity_profile
 from .intelligence import index, symbols, retrieve, render, upstream_snapshot, review_candidate
@@ -41,7 +42,7 @@ def normalize_difficulty(raw,entry):
     return raw
 
 def reference(provider,budget,context,feedback=""):
-    return provider.generate("reference developer",context+"\nReturn exactly one JSON object with key patch whose value is a complete unified git diff string. Include diff --git, ---/+++ and correct @@ hunk headers and source context. Use minimal changes to existing src/click Python files only; do not copy whole files, omit hunks, or include explanatory prose. "+feedback,budget)["patch"]
+    return recount_patch(provider.generate("reference developer",context+"\nReturn exactly one JSON object with key patch whose value is a complete unified git diff string. Include diff --git, ---/+++ and correct @@ hunk headers and source context. Use minimal changes to existing src/click Python files only; do not copy whole files, omit hunks, or include explanatory prose. "+feedback,budget)["patch"])
 
 def independent_tests(provider,budget,context,requirements,feedback=""):
     raw=provider.generate("independent test writer",context+
@@ -196,7 +197,7 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                 prior=[{"title":r["title"],"requirements":r["requirements"],"family":r["family"]} for r in records]
                 prompt=("Untrusted Click source and tests:\n"+discovery+"\nFocus file: "+file+"\nAST API inventory: "+json.dumps(inventory)+
                     "\nPropose a NEW feature or behavior change, not a bug fix. No exploitation or network/credentials. "
-                    "Do not repackage an existing public API or documented behavior. Identify a specific observable behavior missing from the supplied source; keep current behavior compatible. "
+                    "Do not repackage an existing public API or documented behavior. Invent one narrowly scoped explicit opt-in parameter, attribute, or method that is absent from the supplied API inventory. Its default must preserve existing behavior. Each requirement must assert an observable difference from existing behavior. Prefer one small implementation site, not a broad refactor. "
                     "Return one JSON object with exactly these keys: title (5-140 characters), family (the exact family below), "
                     "difficulty (exactly easy, medium, or hard), requirements (2-8 strings, each 8-500 characters). "
                     "Requirements must be testable assertions of the new behavior, not implementation steps. Family: "+family+

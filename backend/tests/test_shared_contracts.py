@@ -378,3 +378,13 @@ def test_role_specific_code_output_limit(monkeypatch,client_provider,role,limit)
     opener=install_response(monkeypatch,{"usage":{"total_tokens":10,"cost":0},"choices":[{"message":{"content":"{}"}}]})
     assert client_provider.generate(role,"prompt",Budget(20000,60))=={}
     assert json.loads(opener.open.call_args.args[0].data)["max_tokens"]==limit
+
+
+def test_nemotron_super_vl_reasoning_and_json_mode(monkeypatch):
+    model=provider.ChatProvider("https://openrouter.ai/api/v1/chat/completions","test","nvidia/nemotron-3.5-super-vl:free")
+    opener=install_response(monkeypatch,{"usage":{"total_tokens":10,"cost":0},"choices":[{"message":{"content":"{}"}}]})
+    assert model.generate("reference developer","prompt",Budget(20000,60))=={}
+    body=json.loads(opener.open.call_args.args[0].data)
+    assert body["response_format"]=={"type":"json_object"}
+    assert body["reasoning"]=={"effort":"none"}
+    assert body["provider"]=={"allow_fallbacks":False,"require_parameters":True,"max_price":{"prompt":0,"completion":0,"request":0}}

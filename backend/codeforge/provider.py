@@ -80,9 +80,11 @@ class ChatProvider:
             "usage": {"include": True}}
         # Enable JSON mode only for an explicitly named compatible free model.
         # Never silently reroute to another model or ignore required parameters.
-        if self.model == "recursive/flint-v1.1:free":
+        if self.model in {"recursive/flint-v1.1:free", "nvidia/nemotron-3.5-super-vl:free"}:
             body["response_format"] = {"type": "json_object"}
             body["provider"]["require_parameters"] = True
+        if self.model == "nvidia/nemotron-3.5-super-vl:free":
+            body["reasoning"] = {"effort": "none"}
         request = Request(self.endpoint, data=json.dumps(body).encode(), method="POST",
                           headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
         try:

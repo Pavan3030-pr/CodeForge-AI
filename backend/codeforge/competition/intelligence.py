@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from .baseline import REPOSITORY, checked
+from .generation_protocol import citation_inventory, resolve_citations
 
 @dataclass(frozen=True)
 class Segment:
@@ -106,15 +107,17 @@ def review_candidate(provider, budget, spec, segments, upstream_sha, prior):
     selected=review_excerpts(segments,spec)
     if not selected:
         raise ValueError("No upstream evidence retrieved")
+    inventory=citation_inventory(selected)
     prompt=("Review proposed NEW feature against untrusted upstream source excerpts at commit "+upstream_sha+
         ". Reject existing behavior, bug fixes, unsafe tasks or semantic duplicates of prior accepted specs. "
-        "Return JSON {verdict: novel|existing|duplicate|unsafe|uncertain, rationale:string, citations:[{path,start,end}]}. "
-        "Use only citation objects copied from the exact supplied [path:start-end] headers; do not invent or narrow line ranges. Novel means no matching behavior found in reviewed excerpts; uncertainty must be explicit. "
+        "Return JSON {verdict: novel|existing|duplicate|unsafe|uncertain, rationale:string, citation_ids:[\"E1\"]}. "
+        "Select only IDs in the supplied evidence inventory; never invent or narrow line ranges. Novel means no matching behavior found in reviewed excerpts; uncertainty must be explicit. "
+        "\nEvidence inventory (ID maps to exact source excerpt): "+json.dumps(inventory)+
         "\nCandidate: "+spec.model_dump_json()+"\nPrior: "+json.dumps(prior)+"\nExcerpts:"+render(selected))
     response=provider.generate("independent novelty and diversity reviewer",prompt,budget)
     verdict=response.get("verdict")
     rationale=response.get("rationale")
-    citations=response.get("citations")
+    citations=resolve_citations(response,inventory)
     allowed={(s.path,s.start,s.end) for s in selected}
     if verdict not in {"novel","existing","duplicate","unsafe","uncertain"} or not isinstance(rationale,str) or not rationale.strip() or not isinstance(citations,list) or not citations:
         raise ValueError("Invalid novelty review")

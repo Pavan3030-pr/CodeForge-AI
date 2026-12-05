@@ -84,6 +84,11 @@ def test_repository_retrieval_and_review(tmp_path):
         def generate(self,role,prompt,budget):
             return {"verdict":"existing","rationale":"Matching symbol","citations":[{"path":"src/click/utils.py","start":1,"end":2}]}
     assert review_candidate(Reviewer(),Budget(10000,60),spec,segments,"a"*40,[])["verdict"]=="existing"
+    class IdReviewer:
+        def generate(self,role,prompt,budget):
+            assert '"E1": {"path": "src/click/utils.py", "start": 1, "end": 2}' in prompt
+            return {"verdict":"existing","rationale":"Matching symbol","citation_ids":["E1"]}
+    assert review_candidate(IdReviewer(),Budget(10000,60),spec,segments,"a"*40,[])["citations"]==[{"path":"src/click/utils.py","start":1,"end":2}]
     class BadReviewer:
         def generate(self,*args):
             return {"verdict":"novel","rationale":"Unknown","citations":[{"path":"fake","start":1,"end":2}]}
