@@ -1,0 +1,51 @@
+name: CodeForge polished Indian-English execution demo
+on:
+  push:
+    paths: ['.github/workflows/demo-final-video.yml', 'docs/demo-compose.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download successful original browser recording
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: actual-browser-execution-mp4
+          path: demo-source
+          run-id: 47525273032
+          github-token: ${{ github.token }}
+      - name: Check original footage
+        run: cd demo-source && sha256sum -c SHA256SUMS.txt
+      - name: Install video tools
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          fi
+      - name: Retrieve generated Indian-English narration
+        run: |
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 60 --max-filesize 20000000 'https://resource2.heygen.ai/text_to_speech/a6218b386a4a48c0b4d25e358881325a/48c9761b1fdb48678e5f351ffc464253/id=c630d2e2619a4800b36427d418937f69.wav' -o narration.wav
+          ffprobe -v error -show_entries format=duration:stream=codec_type -of json narration.wav
+      - name: Compose captioned narrated actual browser execution
+        run: python3 docs/demo-compose.py
+      - name: Verify public endpoint without disclosing credentials
+        run: |
+          set +e
+          code=$(curl --silent --show-error --connect-timeout 10 --max-time 25 --proto '=https' -o /dev/null -w '%{http_code}' https://codeforge-ai-production.koreacentral.cloudapp.azure.com/)
+          result=$?
+          printf '{"anonymous_http_status":"%s","curl_exit":%s,"authenticated_judge_access":"not_tested"}\n' "$code" "$result" > demo-output/deployment-access.json
+          cat demo-output/deployment-access.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: TechGaint-Indian-English-execution-video
+          path: demo-output/
+          if-no-files-found: error
+          retention-days: 7
