@@ -102,3 +102,20 @@ def test_embedded_trace_recovery():
     for bad in (None,"x"*25001,"",code,code+"x = []",code+"a = trace = []",code+"obj.trace = []",code+"trace = build()"):
         with pytest.raises(ValueError):
             unpack_test_response({"code":bad})
+
+
+from codeforge.competition.generation_protocol import mutation_patches
+
+
+def test_mutation_edit_inventories(tmp_path):
+    p = tmp_path / "src/click/a.py"
+    p.parent.mkdir(parents=True)
+    p.write_text("x = 1\n")
+    variants = [{"edits":[{"path":"src/click/a.py","old":"x = 1","new":f"x = {i}"}]} for i in (2,3,4)]
+    actual = mutation_patches(tmp_path,{"variants":variants})
+    assert len(actual) == 3 and len(set(actual)) == 3
+    assert p.read_text() == "x = 1\n"
+    assert mutation_patches(tmp_path,{"patches":["a","b","c"]}) == ["a","b","c"]
+    for response in ({"variants":variants,"patches":[]},{"variants":None},{"variants":variants[:2]}):
+        with pytest.raises(ValueError):
+            mutation_patches(tmp_path,response)

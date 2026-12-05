@@ -95,3 +95,15 @@ def test_response(response):
         raise ValueError("Missing trace")
     mapping = ast.literal_eval(node.value)
     return "".join(code.splitlines(keepends=True)[:node.lineno - 1]), mapping
+
+
+def mutation_patches(root, response):
+    """Accept three baseline-relative edit inventories, or legacy diff arrays."""
+    if "variants" not in response:
+        return response["patches"]
+    if "patches" in response:
+        raise ValueError("Ambiguous mutation response")
+    variants = response["variants"]
+    if not isinstance(variants, list) or len(variants) != 3:
+        raise ValueError("Exactly three mutation variants required")
+    return [patch_from_response(root, variant) for variant in variants]

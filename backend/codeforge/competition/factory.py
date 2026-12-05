@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, prepare_clone, run_baseline
 from .packaging import write_task, validate_patch
-from .generation_protocol import patch_from_response, test_response
+from .generation_protocol import patch_from_response, test_response, mutation_patches
 from .harbor import accepted
 from .quality import similarity_profile
 from .intelligence import index, symbols, retrieve, render, upstream_snapshot, review_candidate
@@ -72,14 +72,14 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
     progress=progress or (lambda *args: None)
     progress('reference','running','Generating scoped reference patch')
     try:
-        patch=reference(provider,budget,context,root=root)
+        patch=reference(provider,budget,context,"",root)
         validate_patch(root,patch)
     except (BudgetExceeded, RunCancelled, ProviderFailure):
         raise
-    except (ValueError,RuntimeError,KeyError,TypeError):
+    except (ValueError,RuntimeError,KeyError,TypeError,SyntaxError):
         if not allow_repair:
             raise
-        patch=reference(provider,budget,context,"Previous output was invalid or out of scope. Use exact unique source anchors from the supplied baseline.",root=root)
+        patch=reference(provider,budget,context,"Previous output was invalid or out of scope. Use exact unique source anchors from the supplied baseline.",root)
         validate_patch(root,patch)
     progress('reference','passed','Reference patch passed scope checks')
     progress('tests','running','Generating independent tests and traceability')
@@ -104,10 +104,10 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         if accepted(nop,oracle):
             progress("validation","running","Generating independent adversarial mutation proposals")
             raw=provider.generate("adversarial mutation",context+"\nReference patch:\n"+patch+
-                "\nReturn exactly one JSON object with key patches containing three distinct complete unified git diff strings against the original baseline. Keep each variant minimal; no prose or omitted hunks. "
+                "\nReturn one JSON object with key variants containing exactly three objects, each with an edits array of {path, old, new} exact source replacements against the ORIGINAL baseline, not the modified reference. Each variant must contain all necessary changes to implement a plausible incorrect feature. Use exact unique source anchors; no prose. "
                 "Each must be a plausible wrong implementation, preserve existing behavior, and modify only existing src/click Python files. No test access.",budget)
             progress("validation","running","Oracle repetitions and adversarial mutations")
-            repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,raw["patches"],folder,budget,progress)
+            repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,mutation_patches(root,raw),folder,budget,progress)
             return task,{"sha256":hashes,"nop":nop,"oracle":oracle,"oracle_repeats":repeats,"mutations":mutations,
                 "traceability":attach_observations(trace,nop,oracle),"repairs":repairs,
                 "validation_dir":str(folder.relative_to(candidate)), "first_matrix_passed":iteration==0}
@@ -120,7 +120,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         if target=="reference":
             # Never expose test code, names, assertions, or oracle/reference results to test writer.
             feedback="Repair implementation for requirement numbers "+json.dumps(failed_requirements(trace,oracle))+". Preserve all existing tests; regression failures: "+str(len(oracle["regression"]["failed"]))+"."
-            patch=reference(provider,budget,context,feedback,root=root)
+            patch=reference(provider,budget,context,feedback,root)
             validate_patch(root,patch)
         elif target=="tests":
             tests,trace=independent_tests(provider,budget,context,spec.requirements,
