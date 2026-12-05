@@ -49,6 +49,13 @@ jobs:
           (cd ../backend && CODEFORGE_DB=browser-fixture/runs.sqlite3 python -m uvicorn codeforge.api:app --host 127.0.0.1 --port 8000) > /tmp/codeforge-demo-api.log 2>&1 &
           for i in {1..30}; do curl -fsS http://127.0.0.1:8000/api/v1/health && break; sleep 1; done
           npx playwright test --config playwright.demo.config.ts
+      - name: Install video conversion tools
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
       - name: Convert verified browser capture to MP4
         if: success()
         run: |
