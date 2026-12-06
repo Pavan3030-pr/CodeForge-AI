@@ -15,6 +15,7 @@ from codeforge.competition.usage_journal import JournaledProvider, recover_usage
 from codeforge.competition.quality import near_duplicate
 from codeforge.contracts import Spec
 from codeforge.provider import ProviderFailure
+from codeforge.budget import BudgetExceeded, RunCancelled
 from codeforge.competition.harbor import accepted
 from codeforge.competition.indexed_edits import named_trace
 from codeforge.competition.quality import mutation_gate
@@ -113,11 +114,12 @@ def recover_strength_checkpoints(parent, root, out, provider, budget, progress):
     inherited = recover_usage(parent, manifest)
     if not isinstance(inherited, list):
         raise ValueError("Prior usage ledger unavailable")
-    if not verify_baseline(parent):
-        raise ValueError("Prior baseline unavailable")
+    prior_baseline = verify_baseline(parent)
     root = factory.prepare_clone(root, budget)
     out.mkdir(exist_ok=False)
     baseline = factory.run_baseline(root, out, budget)
+    if prior_baseline != (set(baseline["passed"]), set(baseline["skipped"])):
+        raise ValueError("Prior baseline inventory differs from fresh run")
     upstream = factory.upstream_snapshot(out/"upstream", budget)
     if upstream != manifest["upstream_commit"]:
         raise ValueError("Upstream changed; prior novelty review must be renewed")
@@ -159,6 +161,7 @@ def recover_strength_checkpoints(parent, root, out, provider, budget, progress):
         context = "Untrusted baseline source and existing tests:\n"+factory.render(excerpts)+"\nSpecification: "+spec.model_dump_json()
         entry = {"family": family, "attempt": a["attempt"], "candidate": relative,
                  "title": spec.title, "phase": "validation", "status": "rejected"}
+        target = None
         try:
             progress("validation", "running", "Recovering previously rejected strength candidate: "+spec.title)
             task, evidence = strengthen_candidate(root, candidate, journal, budget, spec, context, baseline, progress)
@@ -172,12 +175,15 @@ def recover_strength_checkpoints(parent, root, out, provider, budget, progress):
             records.append(record)
             entry.update(status="accepted", phase="accepted", category="accepted")
             progress("validation", "passed", f"{len(records)}/5 tasks accepted after strength recovery")
-        except ProviderFailure as exc:
-            entry.update(reason=exc.category, category=exc.category)
+        except (ProviderFailure, BudgetExceeded, RunCancelled) as exc:
+            category = exc.category if isinstance(exc, ProviderFailure) else type(exc).__name__
+            entry.update(reason=category, category=category)
             attempts.append(entry)
             persist()
             raise
         except (ValueError, RuntimeError, KeyError, TypeError, OSError) as exc:
+            if target is not None and target.exists():
+                target.rename(candidate/"rejected-export")
             entry.update(reason=type(exc).__name__+": "+str(exc)[:300], category="candidate_rejected")
         attempts.append(entry)
         persist()
