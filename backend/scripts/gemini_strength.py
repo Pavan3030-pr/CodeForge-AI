@@ -29,7 +29,10 @@ STRENGTH_FEEDBACK = (
     "Check exact observable results, expected error messages with the actual "
     "required values (not a generic alternative word), error types, every "
     "listed allowed value, rejected near-misses, and meaningful boundary cases "
-    "where required by the specification. Do not add requirements, inspect "
+    "only when explicitly required by the specification. Prefer a single ordinary string input per "
+    "requirement, and use the same public API activation conventions as the previous tests. "
+    "Do not exercise unspecified dot normalization, case folding, directories, filesystem state, "
+    "or other behaviors not in the specification. Do not add requirements, inspect "
     "implementation details, use test-specific branches, or test unspecified "
     "behavior. Each new test must fail by assertion on the baseline and pass "
     "on a correct implementation. All earlier tests will be retained."
@@ -118,7 +121,7 @@ def install_strength_repair():
     factory.build_candidate = wrapped
 
 
-def recover_strength_checkpoints(parent, root, out, provider, budget, progress):
+def recover_strength_checkpoints(parent, root, out, provider, budget, progress, max_tasks=5):
     """Revalidate prior rejected candidates without overwriting prior evidence.
 
     Only candidates that failed the actual mutation gate after a passing
@@ -156,6 +159,8 @@ def recover_strength_checkpoints(parent, root, out, provider, budget, progress):
     persist()
     indexed = factory.index(root)
     for a in manifest["attempts"]:
+        if len(records) >= max_tasks:
+            break
         if a.get("reason") != "ValueError: Adversarial mutation gate failed":
             continue
         family = a.get("family")
@@ -204,4 +209,6 @@ def recover_strength_checkpoints(parent, root, out, provider, budget, progress):
             entry.update(reason=type(exc).__name__+": "+str(exc)[:300], category="candidate_rejected")
         attempts.append(entry)
         persist()
+        if entry["status"] == "rejected":
+            progress("validation", "failed", entry.get("reason", "Candidate rejected"))
     return inherited + journal.usage
