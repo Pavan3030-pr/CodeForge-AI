@@ -27,7 +27,10 @@ from codeforge.competition.integrity import check_raw_trial
 from codeforge.competition.packaging import write_task
 from codeforge.competition.quality import mutation_gate, mutation_killed, patch_fingerprint
 from codeforge.competition.recovery import copy_evidence
-from codeforge.competition.traceability import attach_observations
+from codeforge.competition.traceability import attach_observations, validate_trace
+from codeforge.competition.indexed_edits import named_trace
+from codeforge.competition.validation import validate_matrix
+from normalize_conversion_tests import normalize_success_conversions
 from codeforge.competition.usage_journal import recover_usage
 
 
@@ -79,7 +82,7 @@ def replay_trial(folder, task, agent, budget):
     return record
 
 
-def replay(source, root, out, budget):
+def replay(source, root, out, budget, normalize=False):
     m = load_manifest(source)
     if m.get("fixture_only") or m.get("draft_only") or m["accepted"]:
         raise ValueError("Expected an unaccepted live strength checkpoint")
@@ -145,6 +148,30 @@ def replay(source, root, out, budget):
             (package/name).chmod(0o755)
     transfer_modes(task)
     try:
+        if normalize:
+            tests, changes = normalize_success_conversions(tests)
+            if not changes:
+                raise ValueError("No eligible expected-success conversion normalization")
+            trace = validate_trace(tests, spec["requirements"], named_trace(tests, spec["requirements"]))
+            archived_strength = candidate/"before-conversion-normalization"
+            archived_strength.mkdir(exist_ok=False)
+            folder.rename(archived_strength/folder.name)
+            folder.mkdir()
+            hashes = write_task(root, task, spec, patch, tests, baseline)
+            record["sha256"] = hashes
+            record["repairs"].append({"target": "test-assertion-normalization", "changes": changes,
+                                      "new_model_requests": 0, "reference_and_mutants_unchanged": True})
+            write_json(candidate/"repairs.json", record["repairs"])
+            write_json(folder/"trace.json", trace)
+            verify_package_contract(task, record, inv)
+            print("NORMALIZED_TESTS:", json.dumps(changes), flush=True)
+            print("REVALIDATING_ALL_SEVEN_TRIALS", flush=True)
+            nop, oracle = validate_matrix(task, folder, budget,
+                lambda stage, status, detail: print(detail, flush=True))
+            write_json(folder/"matrix.json", {"nop": nop, "oracle": oracle})
+            manifest["replay"]["unchanged_candidate"] = False
+            manifest["replay"]["deterministic_test_normalization"] = changes
+            write_json(out/"manifest.json", manifest)
         matrix = read_json(safe_child(folder, "matrix.json"))
         nop = check_trial(folder/"nop", matrix["nop"], "nop", task)
         oracle = check_trial(folder/"oracle", matrix["oracle"], "oracle", task)
@@ -183,7 +210,7 @@ def replay(source, root, out, budget):
         manifest["accepted"] = [record]
         manifest["attempts"] = [*m["attempts"], {**attempt, "status":"accepted",
                                  "phase":"accepted", "category":"accepted",
-                                 "reason":"Verified unchanged candidate after Harbor replay"}]
+                                 "reason":("Verified after deterministic test normalization and full Harbor revalidation" if normalize else "Verified unchanged candidate after Harbor replay")}]
         write_json(out/"manifest.json", manifest)
         result = report(out)
         if result["verified"] != 1 or result["fixtureOnly"]:
@@ -202,12 +229,13 @@ def replay(source, root, out, budget):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--normalize-valid-conversions", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     source = args.source.resolve()
     work = Path(tempfile.mkdtemp(prefix="phase2-harbor-replay-", dir="/var/lib/codeforge"))
     print("EVIDENCE:", work/"output", flush=True)
-    result = replay(source, source.parent/"click", work/"output", Budget(1000,1200))
+    result = replay(source, source.parent/"click", work/"output", Budget(1000,1200), normalize=args.normalize_valid_conversions)
     print("NEW_MODEL_REQUESTS: 0", flush=True)
     return result
 
