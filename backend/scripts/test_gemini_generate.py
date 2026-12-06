@@ -11,6 +11,8 @@ from codeforge.provider import ProviderFailure
 from codeforge.competition.usage_journal import JournaledProvider
 from gemini_generate import GeminiProvider, constructor_context, repair_context, schema
 from codeforge.competition.indexed_edits import numbered_source
+from codeforge.contracts import Spec
+from gemini_strength import strengthen_candidate
 
 
 def error(status):
@@ -135,6 +137,74 @@ class ContextTests(unittest.TestCase):
         self.assertNotIn("hidden", result)
         self.assertNotIn("test_r1_secret", result)
         self.assertEqual(repair_context(None), "")
+
+
+class StrengthTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.candidate = self.root/"candidate"
+        self.old = self.candidate/"validation-1"
+        (self.old/"task/solution").mkdir(parents=True)
+        (self.old/"task/tests").mkdir(parents=True)
+        self.original = "def test_r1_original():\n    assert True\n\ndef test_r2_original():\n    assert True\n"
+        self.added = "def test_r1_strength_exact():\n    assert True\n\ndef test_r2_strength_exact():\n    assert True\n"
+        (self.old/"task/solution/reference.patch").write_text("reference")
+        (self.old/"task/tests/test_feature.py").write_text(self.original)
+        self.spec = Spec.model_validate({"title": "New opt-in behavior", "family": "Business rules",
+            "difficulty": "easy", "requirements": ["First required behavior", "Second required behavior"]})
+        ids = ["test_feature.py::test_r1_original", "test_feature.py::test_r2_original"]
+        self.nop = {"reward": 0.0, "regression": {"failed": []}, "feature": {"ids": ids, "failed": ids, "passed": []}}
+        self.oracle = {"reward": 1.0, "regression": {"failed": []}, "feature": {"ids": ids, "failed": [], "passed": ids}}
+        (self.old/"matrix.json").write_text(json.dumps({"nop": self.nop, "oracle": self.oracle}))
+        self.mutants = [{"fingerprint": str(i), "patch": f"mutant{i}", "killed": i!=1,
+                         "trial": {"reward": 1.0 if i==1 else .5, "regression": {"failed": []},
+                                   "feature": {"invalid": [], "skipped": []}}} for i in (1,2,3)]
+        (self.old/"mutation-evidence.json").write_text(json.dumps(self.mutants))
+
+    def test_strength_preserves_reference_tests_and_mutants(self):
+        with patch("gemini_strength.factory.independent_tests", return_value=(self.added, [])) as writer, \
+             patch("gemini_strength.factory.write_task", return_value={"hash": "test"}) as package, \
+             patch("gemini_strength.factory.validate_matrix", return_value=(self.nop, self.oracle)), \
+             patch("gemini_strength.factory.validate_strength", return_value=([], self.mutants)) as validate:
+            task, record = strengthen_candidate(self.root, self.candidate, object(), Budget(50000, 300),
+                                               self.spec, "context", {})
+        self.assertTrue((self.candidate/"strength-before/validation-1/task/tests/test_feature.py").is_file())
+        self.assertEqual(task, self.candidate/"validation-1/task")
+        self.assertEqual(package.call_args.args[3], "reference")
+        self.assertIn(self.original.strip(), package.call_args.args[4])
+        self.assertIn(self.added.strip(), package.call_args.args[4])
+        self.assertEqual(validate.call_args.args[8], ["mutant1","mutant2","mutant3"])
+        self.assertNotIn("mutant1", writer.call_args.args[4])
+        self.assertFalse(record["first_matrix_passed"])
+        self.assertTrue(record["repairs"][-1]["retained_original_mutants"])
+
+    def test_strength_rejects_regression_breaking_mutant(self):
+        self.mutants[0]["trial"]["regression"]["failed"] = ["regression"]
+        (self.old/"mutation-evidence.json").write_text(json.dumps(self.mutants))
+        with patch("gemini_strength.factory.independent_tests") as writer:
+            with self.assertRaisesRegex(ValueError, "not a clean"):
+                strengthen_candidate(self.root, self.candidate, object(), Budget(50000,300),
+                                     self.spec, "context", {})
+        writer.assert_not_called()
+
+    def test_strength_refuses_duplicate_test_names(self):
+        with patch("gemini_strength.factory.independent_tests", return_value=(self.original, [])):
+            with self.assertRaises(ValueError):
+                strengthen_candidate(self.root, self.candidate, object(), Budget(50000,300),
+                                     self.spec, "context", {})
+        self.assertTrue(self.old.is_dir())
+
+    def test_strength_rejects_matrix_failure(self):
+        with patch("gemini_strength.factory.independent_tests", return_value=(self.added, [])), \
+             patch("gemini_strength.factory.write_task", return_value={}), \
+             patch("gemini_strength.factory.validate_matrix", return_value=(self.nop, self.nop)), \
+             patch("gemini_strength.factory.validate_strength") as validate:
+            with self.assertRaisesRegex(ValueError, "full NOP/Oracle"):
+                strengthen_candidate(self.root, self.candidate, object(), Budget(50000,300),
+                                     self.spec, "context", {})
+        validate.assert_not_called()
 
 
 if __name__ == "__main__":
