@@ -17,6 +17,7 @@ from codeforge.contracts import Spec
 from codeforge.provider import ProviderFailure
 from codeforge.budget import BudgetExceeded, RunCancelled
 from codeforge.competition.harbor import accepted
+from codeforge.competition.policy import TEST_IMPORTS
 from codeforge.competition.indexed_edits import named_trace
 from codeforge.competition.quality import mutation_gate
 from codeforge.competition.traceability import validate_trace, attach_observations
@@ -55,11 +56,27 @@ def strengthen_candidate(root, candidate, provider, budget, spec, context, basel
     original_tests = (old/"task/tests/test_feature.py").read_text()
     variants = [r["patch"] for r in mutants]
     progress("tests", "running", "One bounded independent test-strengthening pass; retain original mutants")
-    additions, _ = factory.independent_tests(
-        provider, budget, context, spec.requirements,
-        STRENGTH_FEEDBACK + "\nPrior independent test source (untrusted, retain all):\n" + original_tests)
-    merged = original_tests.rstrip() + "\n\n" + additions.rstrip() + "\n"
-    trace = validate_trace(merged, spec.requirements, named_trace(merged, spec.requirements))
+    feedback = (STRENGTH_FEEDBACK + "\nApproved imports only: " + ", ".join(sorted(TEST_IMPORTS))
+                + ". No unlisted imports, filesystem manipulation, or temporary files. "
+                "Do not reuse any prior test function name."
+                + "\nPrior independent test source (untrusted, retain all):\n" + original_tests)
+    for attempt in range(2):
+        try:
+            additions, _ = factory.independent_tests(
+                provider, budget, context, spec.requirements, feedback)
+            merged = original_tests.rstrip() + "\n\n" + additions.rstrip() + "\n"
+            trace = validate_trace(merged, spec.requirements, named_trace(merged, spec.requirements))
+            break
+        except (ValueError, SyntaxError, KeyError, TypeError) as exc:
+            if attempt:
+                raise
+            # Do not weaken policy or strip offending imports. Ask the same
+            # independent writer for a fresh, compliant test proposal.
+            progress("tests", "running", "Strength proposal rejected by static validation; one regeneration")
+            feedback += ("\nPrevious proposal violated static test validation: "
+                         + type(exc).__name__ + ": " + str(exc)[:200]
+                         + ". Generate a fresh compliant proposal using only the approved imports.")
+
     # Preserve the original candidate and evidence, including the original weak tests.
     archive = candidate/"strength-before"
     archive.mkdir(exist_ok=False)
