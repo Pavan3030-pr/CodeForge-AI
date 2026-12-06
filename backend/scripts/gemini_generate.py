@@ -18,6 +18,7 @@ from codeforge.competition import factory
 from codeforge.competition.factory import generate
 from codeforge.competition.integrity import evidence_bytes
 from codeforge.competition.usage_journal import durable_write
+from gemini_strength import install_strength_repair, recover_strength_checkpoints
 
 MODELS = {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite"}
 
@@ -277,6 +278,7 @@ def main():
     parser.add_argument("--cap", type=int, default=90)
     parser.add_argument("--rpm", type=int, default=5)
     parser.add_argument("--confirmed-free-tier", action="store_true", required=True)
+    parser.add_argument("--repair-from", type=Path, help="Stopped same-model run with resolved usage journal")
     args = parser.parse_args()
     os.umask(0o077)
     with sqlite3.connect("file:/var/lib/codeforge/runs.sqlite3?mode=ro", uri=True) as db:
@@ -286,17 +288,28 @@ def main():
     provider = GeminiProvider(args.model, args.cap, args.rpm, work / "gemini-http-attempts.json", os.environ["GEMINI_API_KEY"])
     provider.work = work
     install_context_retrieval()
+    install_strength_repair()
     print("GEMINI_CONSTRUCTOR_CONTEXT_ACTIVE", flush=True)
     print("GEMINI_RECOVERY_ADAPTER_ACTIVE", flush=True)
     print("WORK:", work, flush=True)
     print("MODEL:", args.model, flush=True)
-    generate(work/"click", work/"output", provider, tokens=1500000, seconds=5400,
-             progress=lambda stage, status, detail: print(f"[{stage}] {status}: {detail}", flush=True),
-             durable_usage=True, one_task=False)
-    result = report(work/"output")
+    progress = lambda stage, status, detail: print(f"[{stage}] {status}: {detail}", flush=True)
+    parent, inherited = None, []
+    output = work/"output"
+    if args.repair_from:
+        parent = work/"strength-recovery"
+        inherited = recover_strength_checkpoints(args.repair_from, work/"click", parent, provider,
+                                                  Budget(500000, 3600), progress)
+    if parent is not None and report(parent)["fivePackageGate"]:
+        output = parent
+    else:
+        generate(work/"click", output, provider, tokens=1500000, seconds=5400,
+                 progress=progress, durable_usage=True, one_task=False,
+                 resume_from=parent, inherited_usage=inherited)
+    result = report(output)
     print("ACCEPTED:", result["verified"], "/5", flush=True)
     print("PHYSICAL_REQUESTS:", len(provider.attempts), flush=True)
-    print("EVIDENCE:", work/"output", flush=True)
+    print("EVIDENCE:", output, flush=True)
     print("HTTP_LEDGER:", provider.ledger, flush=True)
     if result["fivePackageGate"] and not result["fixtureOnly"]:
         print("GEMINI_GENERATION_VERIFIED; billing reconciliation and final review pending", flush=True)
