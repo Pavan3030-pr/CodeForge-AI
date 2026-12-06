@@ -9,7 +9,8 @@ from urllib.error import HTTPError, URLError
 from codeforge.budget import Budget
 from codeforge.provider import ProviderFailure
 from codeforge.competition.usage_journal import JournaledProvider
-from gemini_generate import GeminiProvider
+from gemini_generate import GeminiProvider, constructor_context, repair_context, schema
+from codeforge.competition.indexed_edits import numbered_source
 
 
 def error(status):
@@ -79,6 +80,61 @@ class RecoveryTests(unittest.TestCase):
             self.journal.generate("independent test writer", "test", budget)
         self.assertIn("cap", str(ctx.exception))
         self.assertEqual(self.provider.opener.open.call_count, 5)
+
+
+class ContextTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.source = self.root / "src/click"
+        self.source.mkdir(parents=True)
+
+    def test_constructor_and_inherited_constructor_retrieved(self):
+        path = self.source / "core.py"
+        path.write_text("class Parameter:\n    def __init__(self, value=None):\n        self.value = value\n\nclass Argument(Parameter):\n    def __init__(self, **attrs):\n        super().__init__(**attrs)\n\nclass Option(Parameter):\n    def __init__(self, **attrs):\n        super().__init__(**attrs)\n")
+        context = "Source\nSpecification: " + json.dumps({
+            "title": "Add strict validation to Argument and Option",
+            "requirements": ["Argument and Option accept strict_non_empty"]
+        })
+        expanded = constructor_context(self.root, context)
+        inventory, text = numbered_source(self.root, expanded)
+        self.assertEqual(len(inventory), 3)
+        self.assertIn("def __init__(self, value=None)", text)
+        self.assertIn("super().__init__(**attrs)", text)
+
+    def test_missing_or_invalid_spec_is_unchanged(self):
+        for text in ("source", "source\nSpecification: not json"):
+            self.assertEqual(constructor_context(self.root, text), text)
+
+    def test_exact_review_ids_required(self):
+        result = schema("independent novelty and diversity reviewer",
+                        'Evidence inventory: {"E1": {"path":"a"}, "E2": {"path":"b"}}')
+        ids = result["properties"]["citation_ids"]
+        self.assertEqual(ids["minItems"], 1)
+        self.assertEqual(ids["items"]["enum"], ["E1", "E2"])
+
+    def test_indexed_ids_constrained(self):
+        result = schema("reference developer",
+                        "[S2: src/click/core.py]\n[S9: src/click/types.py]\nrange_edits")
+        edits = result["properties"]["range_edits"]
+        self.assertEqual(edits["minItems"], 1)
+        self.assertEqual(edits["items"]["properties"]["source"]["enum"], ["S2", "S9"])
+
+    def test_repair_reads_only_api_errors(self):
+        folder = self.root/"output/candidates/1-1/validation-0"
+        verifier = folder/"oracle/run/trial/verifier"
+        verifier.mkdir(parents=True)
+        (folder/"matrix.json").write_text("{}")
+        (verifier/"fail_to_pass.log").write_text(
+            "test_r1_secret\nassert hidden == 42\n"
+            "E TypeError: Choice.__init__() got an unexpected keyword argument 'allow_abbreviation'\n"
+            "CODEFORGE_PYTEST {}\n")
+        result = repair_context(self.root)
+        self.assertIn("Choice.__init__ rejects keyword allow_abbreviation", result)
+        self.assertNotIn("hidden", result)
+        self.assertNotIn("test_r1_secret", result)
+        self.assertEqual(repair_context(None), "")
 
 
 if __name__ == "__main__":
