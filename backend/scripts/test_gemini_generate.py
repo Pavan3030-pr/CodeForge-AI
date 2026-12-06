@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from codeforge.budget import Budget
 from codeforge.provider import ProviderFailure
 from codeforge.competition.usage_journal import JournaledProvider
-from gemini_generate import GeminiProvider, constructor_context, repair_context, schema
+from gemini_generate import GeminiProvider, constructor_context, repair_context, schema, main
 from codeforge.competition.indexed_edits import numbered_source
 from codeforge.competition.policy import TEST_IMPORTS
 from codeforge.contracts import Spec
@@ -242,6 +242,33 @@ class StrengthTests(unittest.TestCase):
         self.assertEqual(writer.call_count, 2)
         package.assert_not_called()
         self.assertTrue(self.old.is_dir())
+
+
+
+class FocusedRecoveryTests(unittest.TestCase):
+    def test_recover_only_never_starts_fresh_generation(self):
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            argv = ["gemini_generate.py", "--confirmed-free-tier", "--repair-from",
+                    str(work/"previous"), "--recover-only", "--cap", "8"]
+            for verified in (0, 1):
+                with patch("sys.argv", argv), \
+                     patch.dict("os.environ", {"GEMINI_API_KEY": "synthetic-test-key"}), \
+                     patch("gemini_generate.os.umask"), \
+                     patch("gemini_generate.sqlite3.connect"), \
+                     patch("gemini_generate.tempfile.mkdtemp", return_value=tmp), \
+                     patch("gemini_generate.GeminiProvider") as provider, \
+                     patch("gemini_generate.install_context_retrieval"), \
+                     patch("gemini_generate.install_strength_repair"), \
+                     patch("gemini_generate.recover_strength_checkpoints", return_value=[]) as recover, \
+                     patch("gemini_generate.generate") as generate, \
+                     patch("gemini_generate.report", return_value={"verified": verified,
+                           "tasks": [], "attempts": [], "fixtureOnly": False,
+                           "fivePackageGate": False}):
+                    provider.return_value.attempts = []
+                    self.assertEqual(main(), 0 if verified else 2)
+                    self.assertEqual(recover.call_args.kwargs["max_tasks"], 1)
+                    generate.assert_not_called()
 
 
 
