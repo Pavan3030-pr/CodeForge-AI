@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-06",
+  "engineering_revision": "c385e96d1eba5f1235ad0d79430d506ad88a0e2b",
+  "primary_task": {
+    "title": "Add allowed_extensions parameter to Path parameter type for validating file path extensions",
+    "source": "operator transcript",
+    "raw_artifact_included": false,
+    "repair": "deterministic test-source normalization; original reference and mutants retained; full seven-trial revalidation",
+    "nop": 0,
+    "oracle": 1,
+    "oracle_repeats": [
+      1,
+      1,
+      1
+    ],
+    "mutation_rewards": [
+      0.75,
+      0.5,
+      0.75
+    ],
+    "mutations_detected": 3
+  },
+  "supplementary_assisted": {
+    "tasks": 5,
+    "unique_trials": 35,
+    "regression_passes": 85190,
+    "regression_failures": 0,
+    "mutants_detected": 15,
+    "package_hashes_checked": 60,
+    "archive_sha256": "7a1ad00c6847338dca749f365feb822c63829471a9fee40a8c900486b9587fb3",
+    "autonomous": false
+  },
+  "final_generation": {
+    "accepted": 1,
+    "required": 5,
+    "physical_requests": 56,
+    "duration_seconds": 2054.823,
+    "exit_code": 2,
+    "status": "GEMINI_GENERATION_INCOMPLETE"
+  },
+  "handoff": {
+    "name": "TechGaint_CodeForge_AI_Final_Submission_Dec6.zip",
+    "bytes": 18439171,
+    "sha256": "56816c7739b54af93bef56bcebc88810a6dc399f1c2497bf42eea95bb44c9baf",
+    "payload_checksums_passed": 12,
+    "zip_crc_passed": true,
+    "binary_assets_committed": false
+  },
+  "limitations": [
+    "primary raw Azure evidence unavailable locally",
+    "automated five-task target incomplete",
+    "independent final novelty and solver benchmark incomplete",
+    "authenticated judge access unverified",
+    "provider billing not independently reconciled"
+  ],
+  "submission_ready": false
+}

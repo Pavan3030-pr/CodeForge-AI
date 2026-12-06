@@ -1,0 +1,39 @@
+CodeForge AI | December 6, 2026
+Source: operator-supplied Azure terminal output; selected lines transcribed from the conversation, not original Harbor JSON or raw logs. Host identifiers and local paths omitted.
+Revision: 360da295e5b62b5bd5be849d54ab30837c9dd62b
+
+Ran 3 tests in 0.023s
+OK
+REVALIDATING_ALL_SEVEN_TRIALS
+Harbor NOP: verifying original behavior
+NOP reward: 0.0; running Oracle
+Observed NOP 0.0, Oracle 1.0
+REUSED_VERIFIED_MATRIX: NOP 0.0 Oracle 1.0
+RUNNING_MISSING_TRIAL: oracle-repeat-2
+COMPLETED_TRIAL: oracle-repeat-2 1.0
+RUNNING_MISSING_TRIAL: oracle-repeat-3
+COMPLETED_TRIAL: oracle-repeat-3 1.0
+RUNNING_MISSING_TRIAL: mutation-trial-1
+COMPLETED_TRIAL: mutation-trial-1 0.75
+MUTATION_RESULT: 1 killed
+RUNNING_MISSING_TRIAL: mutation-trial-2
+COMPLETED_TRIAL: mutation-trial-2 0.5
+MUTATION_RESULT: 2 killed
+RUNNING_MISSING_TRIAL: mutation-trial-3
+COMPLETED_TRIAL: mutation-trial-3 0.75
+MUTATION_RESULT: 3 killed
+ONE_AUTONOMOUS_TASK_VERIFIED
+NEW_MODEL_REQUESTS: 0
+Finished with result: success
+Main processes terminated with: code=exited/status=0
+Service runtime: 3min 26.521s
+
+Final generation (revision c385e96):
+ACCEPTED: 1 /5
+PHYSICAL_REQUESTS: 56
+GEMINI_GENERATION_INCOMPLETE
+Finished with result: exit-code
+Main processes terminated with: code=exited/status=2
+Service runtime: 34min 14.823s
+
+Interpretation: one generated candidate accepted after deterministic normalization of two expected-success conversion tests; original reference and three mutations retained. Raw primary task package and Harbor artifacts remain on Azure, not included here. The final run generated no additional accepted tasks.

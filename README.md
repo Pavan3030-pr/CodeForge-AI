@@ -1,28 +1,47 @@
 # CodeForge AI
 
-Repository-aware coding task factory for Innodata Challenge 01.
+**Repository-aware coding task factory for Innodata AI Hackathon — Challenge 01.**
 
-CodeForge generates scoped feature specifications, reference implementations, independent tests and Harbor packages for the pinned Click source revision. It retains observed NOP/Oracle, repeatability, mutation, traceability and package-integrity evidence. The React/TypeScript workbench uses the local FastAPI service and SQLite-backed run history.
+TechGaint · Ch. PavanSai · CMR Technical Campus
 
-## Live deployment
+CodeForge AI produces feature-development tasks from a pinned open-source repository and validates task packages through real Harbor executions. The workbench combines repository analysis, separate model roles, scoped reference changes, independent tests, and persistent validation evidence.
 
-**[Open CodeForge AI](https://codeforge-ai-production.koreacentral.cloudapp.azure.com)** — Azure, Korea Central.
+[Live prototype](https://codeforge-ai-production.koreacentral.cloudapp.azure.com) · [Submission and evidence](docs/submission/README.md) · [Technical pipeline](docs/COMPETITION.md) · [GitHub Actions](https://github.com/Pavan3030-pr/CodeForge-AI/actions)
 
-The compiled React frontend and FastAPI backend are served through an authenticated Nginx HTTPS gateway on a dedicated Ubuntu VM. Harbor 0.25.0 and Docker execute tasks on that host; SQLite and run artifacts use persistent storage. The demo requires an operator login; authorized judges can request access privately. The VM may be stopped outside demonstration windows to conserve student credits.
+## What it does
 
-Deployment evidence (3 December 2026, release [`a45643a`](https://github.com/Pavan3030-pr/CodeForge-AI/commit/a45643ae6725f50e9e23b6a63f7e52494fd033c4)):
+```text
+Pinned repository → requirements → novelty screening → reference patch
+                                              ↓
+                              Independent tests + task package
+                                              ↓
+                       Harbor NOP / Oracle / repeatability / mutations
+                                              ↓
+                             Verified artifacts or rejected evidence
+```
 
-- Azure Harbor fixture: 2,434 baseline tests passed, zero failed, 25 skipped/expected failures; NOP 0.0, Oracle 1.0, three Oracle passes and three killed mutants; checkpoint recovery and evidence-tampering rejection passed.
-- Authenticated HTTPS gateway: certificate, frontend, API, and request-origin checks passed.
-- Live free-model connectivity: NVIDIA Nemotron 3 Ultra returned the expected JSON with reported inference cost of $0 for a single probe. This does not establish model availability for future requests or completion of genuine task generation.
-- [Verified production release CI](https://github.com/Pavan3030-pr/CodeForge-AI/actions/runs/47037592114).
+- **Repository-aware generation:** pinned source, source indexing, scoped edits and substantive feature requirements.
+- **Evidence-first validation:** real NOP/Oracle execution, regression inventories, repeated Oracle runs, mutation detection and traceability.
+- **Bounded recovery:** preserve accepted checkpoints, record rejected candidates and reconcile model usage.
+- **Operator workbench:** React/TypeScript, FastAPI, SQLite run history and inspectable artifacts.
 
-Genuine five-task generation, independent solver benchmarking and the final submission audit remain pending. External host security controls require separate verification. Never publish operator passwords, SSH keys or provider credentials.
+## Observed results
 
-## Quick start (Python 3.12, Node 22.12+, Docker)
+| Evidence | Result |
+|---|---|
+| Pinned Click baseline | 2,434 passed; 0 failed; 25 skipped/expected failures |
+| Generated Path extension task | NOP 0.0; Oracle 1.0; 3/3 Oracle repeats; 3/3 mutants detected |
+| Supplementary AI-assisted samples | 5 packages; 35 unique Harbor trials; 15/15 mutants detected |
+| Archived regression outcomes | 85,190 passes; 0 failures |
+| Final automated run | 1/5 accepted; 56 physical requests; incomplete |
 
-Use Linux or macOS with Docker Desktop configured for Linux containers. Run the backend and frontend in separate terminals.
+The primary generated task was accepted after a documented deterministic test repair, according to the Azure operator transcript. Its raw package remains on Azure. The five assisted packages are separate evidence, not autonomous outputs. The required five-task automated generation target is **not complete**. See the [evidence boundaries and artifact index](docs/submission/README.md).
 
+## Quick start
+
+**Prerequisites:** Python 3.12, Node.js 22.12+, Git and a trusted Docker-capable Linux or macOS host.
+
+Backend:
 ```sh
 cd backend
 python3.12 -m venv .venv
@@ -33,34 +52,34 @@ python -m pip check
 uvicorn codeforge.api:app --host 127.0.0.1 --port 8000
 ```
 
+Frontend (separate terminal):
 ```sh
 cd frontend
 npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. Use Task factory to check the backend connection and review the pinned competition configuration. Configure authorized provider credentials in the backend environment only; never commit or paste keys into frontend code. Runs require explicit budget authorization in the UI.
+Open the Vite URL printed in the terminal. Configure authorized model credentials in the backend environment only; runs require explicit budget authorization. See [the competition guide](docs/COMPETITION.md) for Harbor setup and validation. The staged Gemini CLI is separate from the deployed web application.
 
-## Verification and evidence
+## Architecture and documentation
 
-- [Competition pipeline, live evidence and security limitations](docs/COMPETITION.md)
-- [Frontend API and workbench](docs/FRONTEND_API.md)
-- [Backend development adapter](docs/BACKEND.md)
-- [Consolidated engineering release gate and deployment-stage live evidence](docs/RELEASE_GATE.md)
-- [GitHub Actions](https://github.com/Pavan3030-pr/CodeForge-AI/actions)
+| Area | Reference |
+|---|---|
+| Competition pipeline and security boundaries | [COMPETITION.md](docs/COMPETITION.md) |
+| Backend | [BACKEND.md](docs/BACKEND.md) |
+| Frontend API and workbench | [FRONTEND_API.md](docs/FRONTEND_API.md) |
+| Release checks and engineering evidence | [RELEASE_GATE.md](docs/RELEASE_GATE.md) |
+| Production gateway and host setup | [Deployment guide](deploy/README.md) |
+| Submission results and provenance | [Submission folder](docs/submission/) |
 
-Backend CI enforces 100% line and branch coverage. Frontend CI checks production builds, desktop/mobile flows, accessibility and performance. The real Harbor integration validates five deterministic fixture packages and browser downloads. Engineering CI checks local concurrency, abrupt process recovery and host portability. Supply-chain CI checks pinned dependencies and emits CycloneDX SBOMs.
+## Deployment
 
-**Fixture packages are not competition submissions.** Genuine AI-generated tasks, live solver benchmarks, independent novelty review and the final submission audit require authorized provider execution. Local Docker runtime restrictions are defense in depth, not a guarantee against hostile code or a compromised host. macOS host tests do not establish full Docker Desktop integration.
+The authenticated Azure prototype uses Nginx HTTPS, a FastAPI backend, a React frontend, Harbor 0.25.0, Docker and persistent SQLite/artifact storage. The previously verified deployment release is `c9f1dea8558edf64408914d6ddae82f740d0dba4`; the later staged generation runner is not deployed as part of that web release. Authorized judge access must be confirmed privately; the VM may be stopped outside demonstration windows.
 
-For the production gateway boundary, see [release and deployment guidance](docs/RELEASE_GATE.md). Keep Harbor execution on a private trusted Docker-capable host.
+Security controls are defense in depth, not a guarantee against hostile code. Keep credentials out of Git, use a private trusted execution host and share temporary gateway credentials only through an approved private channel.
 
-The authenticated `/api/v1/readiness` route checks local host prerequisites without calling AI providers. See the release guide for SQLite snapshot and restore instructions.
+## Reproducibility
 
-The protected `/api/v1/metrics` endpoint and structured request/run logs support host monitoring without exposing provider secrets. See the release guide for logging boundaries.
+Starter repository: [pallets/click](https://github.com/pallets/click), commit `cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`. Harbor 0.25.0 and pytest. Engineering source checkpoint: [`c385e96`](https://github.com/Pavan3030-pr/CodeForge-AI/tree/c385e96d1eba5f1235ad0d79430d506ad88a0e2b).
 
-For protected HTTPS deployment, see the [production gateway guide](deploy/README.md).
-
-Production gateway CI emits a checksummed deployment archive for the exact revision; see [verified release and host preflight](deploy/README.md#verified-deployment-bundle-and-host-preflight). This does not provision a cloud server.
-
-For Apple Silicon or Docker Desktop network-policy errors, use the [dedicated local Harbor verification runner](deploy/README.md#macos-local-verification-separate-from-public-deployment). It preserves the original no-network policy and existing Docker projects.
+At the December 6 check, all three CI workflows for this engineering checkpoint succeeded. Those checks do not certify five-task generation, current production access or future provider availability.
