@@ -11,6 +11,7 @@ from codeforge.provider import ProviderFailure
 from codeforge.competition.usage_journal import JournaledProvider
 from gemini_generate import GeminiProvider, constructor_context, repair_context, schema
 from codeforge.competition.indexed_edits import numbered_source
+from codeforge.competition.policy import TEST_IMPORTS
 from codeforge.contracts import Spec
 from gemini_strength import strengthen_candidate
 
@@ -82,6 +83,16 @@ class RecoveryTests(unittest.TestCase):
             self.journal.generate("independent test writer", "test", budget)
         self.assertIn("cap", str(ctx.exception))
         self.assertEqual(self.provider.opener.open.call_count, 5)
+
+
+
+    def test_test_writer_receives_real_allowlist(self):
+        self.provider.opener.open.return_value = response()
+        self.journal.generate("independent test writer", "test", Budget(50000, 300))
+        req = self.provider.opener.open.call_args.args[0]
+        prompt = json.loads(req.data)["contents"][0]["parts"][0]["text"]
+        self.assertIn(", ".join(sorted(TEST_IMPORTS)), prompt)
+        self.assertIn("Do not import os, sys, pathlib, tempfile, shutil", prompt)
 
 
 class ContextTests(unittest.TestCase):
@@ -205,6 +216,33 @@ class StrengthTests(unittest.TestCase):
                 strengthen_candidate(self.root, self.candidate, object(), Budget(50000,300),
                                      self.spec, "context", {})
         validate.assert_not_called()
+
+
+    def test_strength_regenerates_policy_rejection_once(self):
+        with patch("gemini_strength.factory.independent_tests",
+                   side_effect=[ValueError("Feature tests import an unsupported module"),
+                                (self.added, [])]) as writer, \
+             patch("gemini_strength.factory.write_task", return_value={"hash": "test"}), \
+             patch("gemini_strength.factory.validate_matrix", return_value=(self.nop, self.oracle)), \
+             patch("gemini_strength.factory.validate_strength", return_value=([], self.mutants)):
+            strengthen_candidate(self.root, self.candidate, object(), Budget(50000, 300),
+                                 self.spec, "context", {})
+        self.assertEqual(writer.call_count, 2)
+        feedback = writer.call_args.args[4]
+        self.assertIn(", ".join(sorted(TEST_IMPORTS)), feedback)
+        self.assertIn("Feature tests import an unsupported module", feedback)
+
+    def test_strength_repeated_policy_rejection_stops(self):
+        with patch("gemini_strength.factory.independent_tests",
+                   side_effect=ValueError("Feature tests import an unsupported module")) as writer, \
+             patch("gemini_strength.factory.write_task") as package:
+            with self.assertRaisesRegex(ValueError, "unsupported module"):
+                strengthen_candidate(self.root, self.candidate, object(), Budget(50000, 300),
+                                     self.spec, "context", {})
+        self.assertEqual(writer.call_count, 2)
+        package.assert_not_called()
+        self.assertTrue(self.old.is_dir())
+
 
 
 if __name__ == "__main__":
