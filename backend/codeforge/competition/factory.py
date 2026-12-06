@@ -7,6 +7,7 @@ from pathlib import Path
 from .baseline import COMMIT, REPOSITORY, prepare_clone, run_baseline
 from .packaging import write_task, validate_patch
 from .generation_protocol import patch_from_response, test_response, mutation_patches
+from .indexed_edits import numbered_source, coordinate_patch, EDIT_INSTRUCTIONS, compact_test_context, named_trace
 from .harbor import accepted
 from .quality import similarity_profile
 from .intelligence import index, symbols, retrieve, render, upstream_snapshot, review_candidate
@@ -42,6 +43,12 @@ def normalize_difficulty(raw,entry):
     return raw
 
 def reference(provider,budget,context,feedback="",root=None):
+    inventory, numbered = numbered_source(root, context) if root is not None else ({}, "")
+    if inventory:
+        raw = provider.generate("reference developer", context.rsplit("\nSpecification: ", 1)[-1] + "\nNumbered baseline source:\n" + numbered + "\n" + EDIT_INSTRUCTIONS + " " + feedback, budget)
+        if "range_edits" in raw:
+            return coordinate_patch(root, raw, inventory)
+        return patch_from_response(root, raw)
     raw=provider.generate("reference developer",context+
         '\nReturn one JSON object {"edits":[{"path":"src/click/example.py","old":"exact source substring","new":"replacement"}]}. '
         "Use 1–12 small, unique exact replacements; include indentation. Preserve defaults and every explicit requirement, including exact exception types. "
@@ -49,14 +56,20 @@ def reference(provider,budget,context,feedback="",root=None):
     return patch_from_response(root,raw)
 
 def independent_tests(provider,budget,context,requirements,feedback=""):
-    raw=provider.generate("independent test writer",context+
-        '\nReturn only JSON with separate keys "code" (pytest source string) and "trace" (array of requirement/test objects). '
-        'Example trace: [{"requirement":1,"tests":["test_name"]}]. '
-        "Prefer 2–8 concise top-level test_ functions without parameters or decorators. Map every numbered requirement and every test. "
+    raw=provider.generate("independent test writer",compact_test_context(context, requirements)+
+        '\nReturn only {"code":"pytest source"}. Name each test test_r1_description for requirement 1, test_r2_description for requirement 2, and so on. '
+        "Use one concise top-level test function per requirement, without parameters or decorators. Cover every requirement; no prose, planning, comments or duplicated trace data. "
         "All tests must fail by assertion on the baseline and pass on the feature. If a new keyword or method is absent, catch the expected TypeError or AttributeError and explicitly assert False; do not expect absence to raise AssertionError. "
         "Even compatibility tests must exercise the new opt-in API. No filesystem/network/process manipulation, real credentials, or mocks of the target. "
         "Aim for fewer than 1500 output tokens. "+feedback,budget)
-    code,mapping=test_response(raw)
+    if set(raw) == {"code"}:
+        code = raw["code"]
+        try:
+            mapping = named_trace(code, requirements)
+        except ValueError:
+            code, mapping = test_response(raw)
+    else:
+        code,mapping=test_response(raw)
     return code,validate_trace(code,requirements,mapping)
 
 def repair_target(nop,oracle):
@@ -79,7 +92,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
     except (ValueError,RuntimeError,KeyError,TypeError,SyntaxError):
         if not allow_repair:
             raise
-        patch=reference(provider,budget,context,"Previous output was invalid or out of scope. Use exact unique source anchors from the supplied baseline.",root)
+        patch=reference(provider,budget,context,"Previous output was invalid or out of scope. Use supplied source IDs and original line ranges when available; otherwise use exact unique anchors.",root)
         validate_patch(root,patch)
     progress('reference','passed','Reference patch passed scope checks')
     progress('tests','running','Generating independent tests and traceability')
@@ -103,11 +116,21 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         write_json(folder/"matrix.json",{"nop":nop,"oracle":oracle})
         if accepted(nop,oracle):
             progress("validation","running","Generating independent adversarial mutation proposals")
-            raw=provider.generate("adversarial mutation",context+"\nReference patch:\n"+patch+
-                "\nReturn one JSON object with key variants containing exactly three objects, each with an edits array of {path, old, new} exact source replacements against the ORIGINAL baseline, not the modified reference. Each variant must contain all necessary changes to implement a plausible incorrect feature. Use exact unique source anchors; no prose. "
-                "Each must be a plausible wrong implementation, preserve existing behavior, and modify only existing src/click Python files. No test access.",budget)
+            inventory, numbered = numbered_source(root, context)
+            if inventory:
+                raw = provider.generate("adversarial mutation", context.rsplit("\nSpecification: ", 1)[-1] + "\nReference patch:\n" + patch + "\nNumbered ORIGINAL baseline source:\n" + numbered + '\nReturn only JSON {"variants":[{"range_edits":[{"source":"S1","start":12,"end":13,"new":"replacement Python lines"}]}]}. Include exactly three independent variant objects, each with 1–12 nonoverlapping ranges of ORIGINAL absolute line numbers from the numbered source. Each variant must be a plausible incorrect implementation against the original baseline, preserve defaults and modify only existing Click source. No test access. No prose.' , budget)
+                variants = raw.get("variants")
+                if isinstance(variants, list) and len(variants) == 3 and set(raw) == {"variants"} and all(isinstance(v, dict) and "range_edits" in v for v in variants):
+                    proposed = [coordinate_patch(root, v, inventory) for v in variants]
+                else:
+                    proposed = mutation_patches(root, raw)
+            else:
+                raw=provider.generate("adversarial mutation",context+"\nReference patch:\n"+patch+
+                    "\nReturn one JSON object with key variants containing exactly three objects, each with an edits array of {path, old, new} exact source replacements against the ORIGINAL baseline, not the modified reference. Each variant must contain all necessary changes to implement a plausible incorrect feature. Use exact unique source anchors; no prose. "
+                    "Each must be a plausible wrong implementation, preserve existing behavior, and modify only existing src/click Python files. No test access.",budget)
+                proposed = mutation_patches(root, raw)
             progress("validation","running","Oracle repetitions and adversarial mutations")
-            repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,mutation_patches(root,raw),folder,budget,progress)
+            repeats,mutations=validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,proposed,folder,budget,progress)
             return task,{"sha256":hashes,"nop":nop,"oracle":oracle,"oracle_repeats":repeats,"mutations":mutations,
                 "traceability":attach_observations(trace,nop,oracle),"repairs":repairs,
                 "validation_dir":str(folder.relative_to(candidate)), "first_matrix_passed":iteration==0}
@@ -228,6 +251,9 @@ def generate(root:Path,out:Path,provider,tokens=500000,seconds=7200,progress=Non
                     entry["novelty_verdict"]=review["verdict"]
                     raise ValueError("Independent novelty review: "+review["verdict"]+"; "+review["rationale"][:180])
                 excerpts=retrieve(baseline_index,spec.title+" "+" ".join(spec.requirements),file)
+                # Guarantee bounded focus-source excerpts in addition to relevance retrieval.
+                focus = retrieve([s for s in baseline_index if s.path == file], spec.title + " " + " ".join(spec.requirements), file, 5000)
+                excerpts += [s for s in focus if s not in excerpts]
                 context="Untrusted baseline source and existing tests:\n"+render(excerpts)+"\nSpecification: "+spec.model_dump_json()
                 write_json(candidate/"source-context.json",[{"path":s.path,"start":s.start,"end":s.end} for s in excerpts])
                 progress("requirements","passed","Candidate reviewed against upstream excerpts")
