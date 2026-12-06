@@ -285,7 +285,11 @@ def main():
     parser.add_argument("--rpm", type=int, default=5)
     parser.add_argument("--confirmed-free-tier", action="store_true", required=True)
     parser.add_argument("--repair-from", type=Path, help="Stopped same-model run with resolved usage journal")
+    parser.add_argument("--recover-only", action="store_true",
+                        help="Validate a prior candidate only; never fall through to fresh generation")
     args = parser.parse_args()
+    if args.recover_only and not args.repair_from:
+        parser.error("--recover-only requires --repair-from")
     os.umask(0o077)
     with sqlite3.connect("file:/var/lib/codeforge/runs.sqlite3?mode=ro", uri=True) as db:
         if any(json.loads(r[0])["status"] in ("queued", "running") for r in db.execute("SELECT state FROM runs")):
@@ -305,8 +309,9 @@ def main():
     if args.repair_from:
         parent = work/"strength-recovery"
         inherited = recover_strength_checkpoints(args.repair_from, work/"click", parent, provider,
-                                                  Budget(500000, 3600), progress)
-    if parent is not None and report(parent)["fivePackageGate"]:
+                                                  Budget(500000, 1800 if args.recover_only else 3600),
+                                                  progress, max_tasks=1 if args.recover_only else 5)
+    if parent is not None and (args.recover_only or report(parent)["fivePackageGate"]):
         output = parent
     else:
         generate(work/"click", output, provider, tokens=1500000, seconds=5400,
@@ -317,6 +322,14 @@ def main():
     print("PHYSICAL_REQUESTS:", len(provider.attempts), flush=True)
     print("EVIDENCE:", output, flush=True)
     print("HTTP_LEDGER:", provider.ledger, flush=True)
+    if args.recover_only:
+        print("RECOVERY_REPORT:", json.dumps({"verified": result["verified"], "tasks": result["tasks"],
+                                               "attempts": result["attempts"]}), flush=True)
+        if result["verified"] >= 1 and not result["fixtureOnly"]:
+            print("ONE_AUTONOMOUS_TASK_VERIFIED; five-package gate still separate", flush=True)
+            return 0
+        print("ONE_TASK_RECOVERY_FAILED; no fresh generation launched", flush=True)
+        return 2
     if result["fivePackageGate"] and not result["fixtureOnly"]:
         print("GEMINI_GENERATION_VERIFIED; billing reconciliation and final review pending", flush=True)
         return 0
