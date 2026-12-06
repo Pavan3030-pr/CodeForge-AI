@@ -20,6 +20,9 @@ from codeforge.competition.integrity import evidence_bytes
 from codeforge.competition.policy import TEST_IMPORTS
 from codeforge.competition.usage_journal import durable_write
 from gemini_strength import install_strength_repair, recover_strength_checkpoints
+from gemini_matrix import install_matrix_repair
+from codeforge.competition.artifacts import load_manifest
+from codeforge.competition.usage_journal import recover_usage
 
 MODELS = {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite"}
 
@@ -278,13 +281,35 @@ class GeminiProvider(ChatProvider):
         raise ProviderFailure("provider_transport")
 
 
+def verified_checkpoint(parent, model):
+    manifest = load_manifest(parent)
+    if manifest.get("model") != model or manifest.get("fixture_only") or manifest.get("draft_only"):
+        raise ValueError("Expected same-model live checkpoint")
+    checked = report(parent)
+    if not manifest["accepted"] or checked["verified"] != len(manifest["accepted"]):
+        raise ValueError("Every accepted checkpoint package must verify")
+    usage = recover_usage(parent, manifest)
+    if not isinstance(usage, list) or not usage:
+        raise ValueError("Resolved model usage required")
+    for row in usage:
+        if (not isinstance(row, dict) or row.get("model") != model
+            or type(row.get("total_tokens")) is not int or row["total_tokens"] < 0
+            or row.get("cost_usd") not in (None, 0)):
+            raise ValueError("Checkpoint model usage mismatch or nonzero cost")
+        if row.get("cost_usd") is None and row.get("cost_basis") != "operator_confirmed_free_tier":
+            raise ValueError("Checkpoint cost basis unavailable")
+    return usage
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=sorted(MODELS), default="gemini-3.5-flash-lite")
     parser.add_argument("--cap", type=int, default=90)
     parser.add_argument("--rpm", type=int, default=5)
     parser.add_argument("--confirmed-free-tier", action="store_true", required=True)
-    parser.add_argument("--repair-from", type=Path, help="Stopped same-model run with resolved usage journal")
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--repair-from", type=Path, help="Stopped same-model run with resolved usage journal")
+    sources.add_argument("--resume-from", type=Path, help="Immutable verified Gemini task checkpoint; generate only missing families")
     parser.add_argument("--recover-only", action="store_true",
                         help="Validate a prior candidate only; never fall through to fresh generation")
     args = parser.parse_args()
@@ -298,6 +323,8 @@ def main():
     provider = GeminiProvider(args.model, args.cap, args.rpm, work / "gemini-http-attempts.json", os.environ["GEMINI_API_KEY"])
     provider.work = work
     install_context_retrieval()
+    if not args.recover_only:
+        install_matrix_repair()
     install_strength_repair()
     print("GEMINI_CONSTRUCTOR_CONTEXT_ACTIVE", flush=True)
     print("GEMINI_RECOVERY_ADAPTER_ACTIVE", flush=True)
@@ -306,6 +333,10 @@ def main():
     progress = lambda stage, status, detail: print(f"[{stage}] {status}: {detail}", flush=True)
     parent, inherited = None, []
     output = work/"output"
+    if args.resume_from:
+        parent = args.resume_from.resolve()
+        inherited = verified_checkpoint(parent, provider.model)
+        print("RESUMING_VERIFIED_CHECKPOINT:", parent, flush=True)
     if args.repair_from:
         parent = work/"strength-recovery"
         inherited = recover_strength_checkpoints(args.repair_from, work/"click", parent, provider,

@@ -21,6 +21,7 @@ from codeforge.competition.policy import TEST_IMPORTS
 from codeforge.competition.indexed_edits import named_trace
 from codeforge.competition.quality import mutation_gate
 from codeforge.competition.traceability import validate_trace, attach_observations
+from gemini_matrix import normalize_tests
 
 STRENGTH_FEEDBACK = (
     "The existing independent tests did not establish every specified behavior. "
@@ -65,8 +66,9 @@ def strengthen_candidate(root, candidate, provider, budget, spec, context, basel
                 + "\nPrior independent test source (untrusted, retain all):\n" + original_tests)
     for attempt in range(2):
         try:
-            additions, _ = factory.independent_tests(
+            additions, addition_trace = factory.independent_tests(
                 provider, budget, context, spec.requirements, feedback)
+            additions, _, normalization = normalize_tests(candidate, additions, addition_trace, spec.requirements, f"strength-{attempt+1}")
             merged = original_tests.rstrip() + "\n\n" + additions.rstrip() + "\n"
             trace = validate_trace(merged, spec.requirements, named_trace(merged, spec.requirements))
             break
@@ -91,6 +93,8 @@ def strengthen_candidate(root, candidate, provider, budget, spec, context, basel
     factory.write_json(folder/"trace.json", trace)
     repairs_file = candidate/"repairs.json"
     repairs = read_json(repairs_file) if repairs_file.exists() else []
+    if normalization:
+        repairs.append(normalization)
     repairs.append({"target": "test-strength", "previous_mutants_killed": sum(r["killed"] for r in mutants),
                     "retained_original_tests": True, "retained_original_mutants": True,
                     "previous_validation": str((archive/old.name).relative_to(candidate))})
