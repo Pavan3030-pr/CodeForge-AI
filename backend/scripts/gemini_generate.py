@@ -17,6 +17,7 @@ from codeforge.competition.artifacts import report
 from codeforge.competition import factory
 from codeforge.competition.factory import generate
 from codeforge.competition.integrity import evidence_bytes
+from codeforge.competition.policy import TEST_IMPORTS
 from codeforge.competition.usage_journal import durable_write
 from gemini_strength import install_strength_repair, recover_strength_checkpoints
 
@@ -175,7 +176,12 @@ class GeminiProvider(ChatProvider):
         elif role == "independent test writer":
             prompt += ("\nExplicitly import any Click submodule used (for example from click.testing import CliRunner). "
                        "Avoid generic nonzero exit-code assertions; verify the specified error type/message. "
-                       "Do not catch exceptions unrelated to missing feature activation.")
+                       "Do not catch exceptions unrelated to missing feature activation. "
+                       "Import only these approved top-level modules: " + ", ".join(sorted(TEST_IMPORTS)) +
+                       ". Do not import os, sys, pathlib, tempfile, shutil, or other unlisted modules. "
+                       "Use ordinary string inputs and public Click APIs; do not create files or directories. "
+                       "Assert each required output value explicitly; do not accept a generic error word "
+                       "as a substitute for a required value. Use unique top-level test names.")
         limit = min(16384, budget.remaining_tokens - len(prompt.encode()) - 1500)
         if limit < 1024:
             raise PreflightBudgetExceeded("Token budget exhausted")
