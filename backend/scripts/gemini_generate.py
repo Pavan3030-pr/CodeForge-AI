@@ -1,5 +1,7 @@
 """Staged Gemini-only generation runner. No paid routing or production changes."""
 import argparse
+import ast
+import re
 import json
 import os
 import sqlite3
@@ -12,10 +14,98 @@ from urllib.request import Request, build_opener
 from codeforge.budget import Budget, BudgetExceeded, RunCancelled
 from codeforge.provider import ChatProvider, NoRedirect, ProviderFailure, PreflightBudgetExceeded, PreflightCancelled
 from codeforge.competition.artifacts import report
+from codeforge.competition import factory
 from codeforge.competition.factory import generate
+from codeforge.competition.integrity import evidence_bytes
 from codeforge.competition.usage_journal import durable_write
 
 MODELS = {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite"}
+
+
+def constructor_context(root, context):
+    """Add exact baseline constructor excerpts for explicitly named API classes.
+
+    Resolve direct base classes as well, so Option/Argument changes can reach
+    Parameter.__init__. Never invent source lines or relax edit scope.
+    """
+    if "\nSpecification: " not in context:
+        return context
+    source, spec = context.rsplit("\nSpecification: ", 1)
+    try:
+        data = json.loads(spec)
+        title = data["title"]
+        words = title + " " + " ".join(data["requirements"])
+    except (ValueError, KeyError, TypeError):
+        return context
+    classes = {}
+    for path in sorted((root / "src/click").glob("*.py")):
+        if path.is_symlink() or path.stat().st_size > 500000:
+            continue
+        text = path.read_text()
+        lines = text.splitlines()
+        for node in ast.parse(text).body:
+            if isinstance(node, ast.ClassDef):
+                classes[node.name] = (path, lines, node)
+    matches = [name for name in classes
+               if re.search(r"\b" + re.escape(name) + r"\b", words, re.I)]
+    matches.sort(key=lambda name: (
+        not bool(re.search(r"\b" + re.escape(name) + r"\b", title, re.I)),
+        not bool(re.search(r"\b" + re.escape(name) + r"\b", words)),
+        name))
+    queue, seen, blocks = matches[:5], set(), []
+    size = 0
+    while queue and len(seen) < 9:
+        name = queue.pop(0)
+        if name in seen or name not in classes:
+            continue
+        seen.add(name)
+        path, lines, node = classes[name]
+        queue.extend(b.id for b in node.bases if isinstance(b, ast.Name) and b.id in classes)
+        init = next((n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"), None)
+        if init is None:
+            continue
+        start = init.lineno
+        # Include the complete multi-line signature, then initial assignments.
+        end = min(init.end_lineno, max(start + 44, init.body[0].lineno + 20))
+        rel = path.relative_to(root).as_posix()
+        for lo in range(start, end + 1, 45):
+            hi = min(lo + 44, end)
+            header = f"[{rel}:{lo}-{hi}]"
+            block = "\n" + header + "\n" + "\n".join(lines[lo-1:hi]) + "\n"
+            if header not in source and size + len(block) <= 11000:
+                blocks.append(block)
+                size += len(block)
+    return source + "".join(blocks) + "\nSpecification: " + spec
+
+
+def repair_context(work):
+    """Extract bounded API errors, not test names/assertions/code, from the last Oracle run."""
+    if work is None:
+        return ""
+    matrices = sorted((work / "output" / "candidates").glob("*/validation-*/matrix.json"),
+                      key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    if not matrices:
+        return ""
+    folder = matrices[0].parent
+    messages = set()
+    for path in sorted((folder / "oracle").glob("**/verifier/fail_to_pass.log")):
+        try:
+            log = evidence_bytes(path).decode("utf-8", errors="replace").split("CODEFORGE_PYTEST", 1)[0]
+        except (OSError, ValueError):
+            continue
+        for match in re.finditer(r"TypeError: ([A-Za-z_][\w.]*)\(\) got an unexpected keyword argument ['\"]([A-Za-z_]\w*)['\"]", log):
+            messages.add(f"{match[1]} rejects keyword {match[2]}; implement its public signature, forwarding and stored setting as specified.")
+        for match in re.finditer(r"AttributeError: (?:module ['\"]([A-Za-z_][\w.]*)['\"]|['\"]([A-Za-z_][\w.]*)['\"] object) has no attribute ['\"]([A-Za-z_]\w*)['\"]", log):
+            messages.add(f"{match[1] or match[2]} lacks attribute {match[3]}; implement the required API if specified.")
+    return " Observed runtime API errors (untrusted diagnostics): " + " ".join(sorted(messages)[:8]) if messages else ""
+
+
+def install_context_retrieval():
+    original = factory.numbered_source
+    def expanded(root, context):
+        return original(root, constructor_context(root, context))
+    factory.numbered_source = expanded
+
 
 def obj(**props):
     return {"type": "object", "properties": props, "required": list(props)}
@@ -25,18 +115,20 @@ def arr(items):
 
 def schema(role, prompt):
     s, i = {"type": "string"}, {"type": "integer"}
-    edit = (obj(range_edits=arr(obj(source=s, start=i, end=i, new=s)))
+    ids = list(dict.fromkeys(re.findall(r"(?m)^\[(S[1-9][0-9]*): src/click/", prompt)))
+    source_id = {"type": "string", "enum": ids} if ids else s
+    edit = (obj(range_edits={"type": "array", "minItems": 1, "maxItems": 12, "items": obj(source=source_id, start=i, end=i, new=s)})
             if "range_edits" in prompt else obj(edits=arr(obj(path=s, old=s, new=s))))
     if role == "task requirements":
         return obj(title=s, family=s, difficulty={"type": "string", "enum": ["easy", "medium", "hard"]}, requirements=arr(s))
     if role == "independent novelty and diversity reviewer":
-        return obj(verdict={"type": "string", "enum": ["novel", "existing", "duplicate", "unsafe", "uncertain"]}, rationale=s, citation_ids=arr(s))
+        return obj(verdict={"type": "string", "enum": ["novel", "existing", "duplicate", "unsafe", "uncertain"]}, rationale=s, citation_ids={"type": "array", "minItems": 1, "items": {"type": "string", "enum": list(dict.fromkeys(re.findall(r'"(E[1-9][0-9]*)"\s*:\s*\{', prompt))) or ["E1"]}})
     if role == "reference developer":
         return edit
     if role == "independent test writer":
         return obj(code=s)
     if role == "adversarial mutation":
-        return obj(variants=arr(edit))
+        return obj(variants={"type": "array", "minItems": 3, "maxItems": 3, "items": edit})
     raise ValueError("Unsupported generation role")
 
 
@@ -49,6 +141,7 @@ class GeminiProvider(ChatProvider):
         self.endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
         self.usage, self.attempts = [], []
         self.last_request = 0
+        self.work = None
         self.opener = build_opener(NoRedirect())
         self.blocked = None
         self.save()
@@ -68,6 +161,20 @@ class GeminiProvider(ChatProvider):
     def generate(self, role, prompt, budget):
         if self.blocked:
             raise ProviderFailure(self.blocked)
+        if role == "reference developer":
+            prompt += ("\nImplementation checklist: if the requirement introduces a public keyword, "
+                       "modify the actual constructor signature (or owning base class), preserve its default, "
+                       "store/forward the value, and implement the observable behavior. Do not rely on "
+                       "getattr with a default unless the setting is initialized by the public API. "
+                       "Check that every required API can actually be invoked.")
+            if "Repair implementation for requirement numbers" in prompt:
+                prompt += repair_context(self.work)
+        elif role == "independent novelty and diversity reviewer":
+            prompt += "\nFor every verdict, including uncertain, return a nonempty rationale and at least one valid evidence ID. Never return an empty citation array."
+        elif role == "independent test writer":
+            prompt += ("\nExplicitly import any Click submodule used (for example from click.testing import CliRunner). "
+                       "Avoid generic nonzero exit-code assertions; verify the specified error type/message. "
+                       "Do not catch exceptions unrelated to missing feature activation.")
         limit = min(16384, budget.remaining_tokens - len(prompt.encode()) - 1500)
         if limit < 1024:
             raise PreflightBudgetExceeded("Token budget exhausted")
@@ -177,6 +284,9 @@ def main():
             raise SystemExit("Production run active")
     work = Path(tempfile.mkdtemp(prefix="phase2-gemini-recovery-", dir="/var/lib/codeforge"))
     provider = GeminiProvider(args.model, args.cap, args.rpm, work / "gemini-http-attempts.json", os.environ["GEMINI_API_KEY"])
+    provider.work = work
+    install_context_retrieval()
+    print("GEMINI_CONSTRUCTOR_CONTEXT_ACTIVE", flush=True)
     print("GEMINI_RECOVERY_ADAPTER_ACTIVE", flush=True)
     print("WORK:", work, flush=True)
     print("MODEL:", args.model, flush=True)
