@@ -26,18 +26,34 @@ def normalize_tests(candidate, code, trace, requirements, phase):
     return changed, mapped, record
 
 
+def reference_with_truncation_retry(provider, budget, context, feedback, root):
+    try:
+        return factory.reference(provider,budget,context,feedback,root)
+    except ProviderFailure as exc:
+        # Each logical call gets its own journal entry; do not retry a pending
+        # or unaccounted request, nor other invalid responses.
+        usage = getattr(provider, "usage", [])
+        if (exc.category != "provider_invalid_response"
+                or getattr(provider, "pending", False)
+                or not usage or usage[-1].get("response_status") != "MAX_TOKENS"):
+            raise
+        return factory.reference(provider,budget,context,feedback +
+            "\nPrevious response was truncated. Use the smallest complete indexed edits. "
+            "Return compact JSON without repeated code or commentary.",root)
+
+
 def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_repair=True,progress=None):
     progress=progress or (lambda *args: None)
     progress('reference','running','Generating scoped reference patch')
     try:
-        patch=factory.reference(provider,budget,context,"",root)
+        patch=reference_with_truncation_retry(provider,budget,context,"",root)
         factory.validate_patch(root,patch)
     except (BudgetExceeded, RunCancelled, ProviderFailure):
         raise
     except (ValueError,RuntimeError,KeyError,TypeError,SyntaxError):
         if not allow_repair:
             raise
-        patch=factory.reference(provider,budget,context,"Previous output was invalid or out of scope. Use supplied source IDs and original line ranges when available; otherwise use exact unique anchors.",root)
+        patch=reference_with_truncation_retry(provider,budget,context,"Previous output was invalid or out of scope. Use supplied source IDs and original line ranges when available; otherwise use exact unique anchors.",root)
         factory.validate_patch(root,patch)
     progress('reference','passed','Reference patch passed scope checks')
     progress('tests','running','Generating independent tests and traceability')
@@ -80,6 +96,8 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
                     "\nReturn one JSON object with key variants containing exactly three objects, each with an edits array of {path, old, new} exact source replacements against the ORIGINAL baseline, not the modified reference. Each variant must contain all necessary changes to implement a plausible incorrect feature. Use exact unique source anchors; no prose. "
                     "Each must be a plausible wrong implementation, preserve existing behavior, and modify only existing src/click Python files. No test access.",budget)
                 proposed = factory.mutation_patches(root, raw)
+            factory.write_json(folder/"mutation-proposals.json", proposed)
+            factory.write_json(candidate/"repairs.json",repairs)
             progress("validation","running","Oracle repetitions and adversarial mutations")
             repeats,mutations=factory.validate_strength(root,task,spec.model_dump(),patch,tests,baseline,nop,oracle,proposed,folder,budget,progress)
             factory.write_json(candidate/"repairs.json",repairs)
@@ -98,7 +116,7 @@ def build_candidate(root,candidate,provider,budget,spec,context,baseline,allow_r
         if target=="reference":
             # Never expose test code, names, assertions, or oracle/reference results to test writer.
             feedback="Repair implementation for requirement numbers "+json.dumps(factory.failed_requirements(trace,oracle))+". Preserve all existing tests; regression failures: "+str(len(oracle["regression"]["failed"]))+"." + "\nPrevious reference patch (untrusted):\n" + patch
-            patch=factory.reference(provider,budget,context,feedback,root)
+            patch=reference_with_truncation_retry(provider,budget,context,feedback,root)
             factory.validate_patch(root,patch)
         elif target=="tests":
             tests,trace=factory.independent_tests(provider,budget,context,spec.requirements,

@@ -166,12 +166,20 @@ class GeminiProvider(ChatProvider):
     def generate(self, role, prompt, budget):
         if self.blocked:
             raise ProviderFailure(self.blocked)
-        if role == "reference developer":
+        if role == "task requirements":
+            prompt += ("\nChoose a narrowly scoped feature with 2–4 observable requirements on one public API surface. "
+                       "Avoid unspecified performance/overhead claims, implicit mutation of arbitrary containers, "
+                       "deep-copy semantics, and requirements that demand several distinct API changes. "
+                       "Every requirement, including default compatibility, must be demonstrable by invoking the new API.")
+        elif role == "reference developer":
             prompt += ("\nImplementation checklist: if the requirement introduces a public keyword, "
                        "modify the actual constructor signature (or owning base class), preserve its default, "
                        "store/forward the value, and implement the observable behavior. Do not rely on "
                        "getattr with a default unless the setting is initialized by the public API. "
-                       "Check that every required API can actually be invoked.")
+                       "Check that every required API can actually be invoked. Preserve every existing constructor statement "
+                       "and its indentation. For a new method, insert at an existing class-level method boundary, "
+                       "never in the middle of a constructor or another method. Do not terminate a method early. "
+                       "Implement every behavioral clause, not just the public flag or attribute.")
             if "Repair implementation for requirement numbers" in prompt:
                 prompt += repair_context(self.work)
         elif role == "independent novelty and diversity reviewer":
@@ -184,8 +192,15 @@ class GeminiProvider(ChatProvider):
                        ". Do not import os, sys, pathlib, tempfile, shutil, or other unlisted modules. "
                        "Use ordinary string inputs and public Click APIs; do not create files or directories. "
                        "Assert each required output value explicitly; do not accept a generic error word "
-                       "as a substitute for a required value. Use unique top-level test names.")
-        limit = min(16384, budget.remaining_tokens - len(prompt.encode()) - 1500)
+                       "as a substitute for a required value. Use unique top-level test names. "
+                       "Assert every behavioral clause, including actual state before and after each operation; "
+                       "a Boolean flag alone does not establish a modification lock. "
+                       "When success is required, explicitly assert the successful outcome. "
+                       "For an expected public API error, a different documented domain exception should be "
+                       "an explicit assertion failure, not an uncaught error. Do not catch unrelated exceptions.")
+        level = "MEDIUM" if self.model == "gemini-3.5-flash-lite" else "HIGH"
+        limit = min(32768 if self.model == "gemini-3.5-flash-lite" else 16384,
+                    budget.remaining_tokens - len(prompt.encode()) - 1500)
         if limit < 1024:
             raise PreflightBudgetExceeded("Token budget exhausted")
         body = {"systemInstruction": {"parts": [{"text":
@@ -194,7 +209,7 @@ class GeminiProvider(ChatProvider):
             "generationConfig": {"candidateCount": 1, "temperature": 0.2,
                 "maxOutputTokens": limit, "responseMimeType": "application/json",
                 "responseJsonSchema": schema(role, prompt),
-                "thinkingConfig": {"thinkingLevel": "HIGH"}}}
+                "thinkingConfig": {"thinkingLevel": level}}}
         request = Request(self.endpoint, data=json.dumps(body).encode(), method="POST",
                           headers={"x-goog-api-key": self.key, "Content-Type": "application/json"})
         backoff = 0
@@ -218,7 +233,8 @@ class GeminiProvider(ChatProvider):
                     raise
                 raise PreflightCancelled("Cancelled before dispatch") from exc
             row = {"request": len(self.attempts) + 1, "role": role, "retry": attempt,
-                   "status": "pending", "total_tokens": None, "cost_usd": None}
+                   "status": "pending", "total_tokens": None, "cost_usd": None,
+                   "thinking_level": level, "max_output_tokens": limit}
             self.attempts.append(row)
             self.save()
             self.last_request = time.monotonic()
@@ -268,6 +284,9 @@ class GeminiProvider(ChatProvider):
                 candidate = payload["candidates"][0]
                 if candidate.get("finishReason") != "STOP":
                     record["response_status"] = candidate.get("finishReason")
+                    row["finish_reason"] = candidate.get("finishReason")
+                    self.save()
+                    print("GEMINI_FINISH_REASON:", str(candidate.get("finishReason"))[:80], flush=True)
                     raise ValueError("Incomplete response")
                 text = "".join(p["text"] for p in candidate["content"]["parts"] if "text" in p and not p.get("thought"))
                 result = json.loads(text)

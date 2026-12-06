@@ -8,7 +8,8 @@ from unittest.mock import MagicMock, patch
 from codeforge.budget import Budget
 from codeforge.contracts import Spec
 from gemini_generate import verified_checkpoint
-from gemini_matrix import build_candidate, normalize_tests
+from gemini_matrix import build_candidate, normalize_tests, reference_with_truncation_retry
+from codeforge.provider import ProviderFailure
 
 MODEL = "gemini-3.5-flash-lite"
 
@@ -45,10 +46,27 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(record["validation_dir"], "validation-1")
             self.assertTrue((candidate/"validation-0/matrix.json").is_file())
             self.assertTrue((candidate/"matrix-before-2/matrix.json").is_file())
+            self.assertEqual(json.loads((candidate/"validation-1/mutation-proposals.json").read_text()),["a","b","c"])
             self.assertEqual(matrix.call_count,3)
             self.assertEqual(tests.call_count,2)
             self.assertEqual(reference.call_count,2)
             self.assertNotIn("repaired patch", tests.call_args.args[4])
+
+    def test_truncation_retries_only_one_logical_reference_request(self):
+        provider = MagicMock()
+        provider.pending = False
+        provider.usage = [{"response_status":"MAX_TOKENS"}]
+        with patch("gemini_matrix.factory.reference", side_effect=[
+                ProviderFailure("provider_invalid_response"), "complete patch"]) as ref:
+            self.assertEqual(reference_with_truncation_retry(provider,Budget(10000,30),
+                "context","",Path("/unused")), "complete patch")
+            self.assertEqual(ref.call_count,2)
+            self.assertIn("truncated",ref.call_args.args[3])
+        provider.pending = True
+        with patch("gemini_matrix.factory.reference",side_effect=ProviderFailure("provider_invalid_response")) as ref:
+            with self.assertRaises(ProviderFailure):
+                reference_with_truncation_retry(provider,Budget(10000,30),"context","",Path("/unused"))
+            self.assertEqual(ref.call_count,1)
 
     def test_normalization_preserves_source_and_trace(self):
         source = ("import click\n\ndef test_r1_convert():\n"
